@@ -1,0 +1,19 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Tự động chạy lúc 01:00 giờ quốc tế (tức 08:00 sáng giờ VN) vào mỗi Thứ 2 và Thứ 5
+    - cron: '0 1 * * 1,4'
+  workflow_dispatch: # Cho phép bấm nút chạy thủ công để kiểm tra ngay
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase keep_alive table
+        run: |
+          curl --fail -X PATCH "${{ secrets.SUPABASE_URL }}/rest/v1/keep_alive?id=eq.1" \
+            -H "apikey: ${{ secrets.SUPABASE_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d "{\"last_ping\": \"$(date -u +"%Y-%m-%dT%H:%M:%SZ")\"}"
