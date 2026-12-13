@@ -248,17 +248,50 @@ def hien_thi_trang_admin(supabase: Client):
 EQM_SUPABASE_URL = "https://vsepmijfdtpldxzpvbfj.supabase.co"
 EQM_SUPABASE_KEY = "sb_publishable_JAdXtrs5eEDZEZu1VM7whw_i2Dh-K6Y"
 
-def gui_dap_an_len_eqm(user_email, exam_name, payload):
-    import json, random, urllib.request, urllib.error
-    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-    sync_code = "EMT" + "".join(random.choices(alphabet, k=3))
-    body = json.dumps({
-        "sync_code": sync_code,
-        "exam_name": str(exam_name or "Bài kiểm tra EMT").strip(),
-        "user_email": str(user_email or "").strip().lower(),
-        "payload": payload
-    }, ensure_ascii=False).encode("utf-8")
+def tach_danh_sach_email_eqm(raw_input, default_email):
+    import re
+    raw = str(raw_input or "").strip()
+    if not raw:
+        em = str(default_email or "").strip().lower()
+        return ([em] if em and "@" in em else []), []
+    parts = [p.strip().lower() for p in re.split(r"[,;\s\n]+", raw) if p.strip()]
+    valid, invalid, seen = [], [], set()
+    for p in parts:
+        if "@" in p and "." in p.split("@")[-1]:
+            if p not in seen:
+                seen.add(p)
+                valid.append(p)
+        else:
+            invalid.append(p)
+    return valid, invalid
 
+def gui_dap_an_len_eqm(target_emails, exam_name, payload):
+    import json, random, urllib.request, urllib.error
+    if isinstance(target_emails, str):
+        emails = [target_emails.strip().lower()] if target_emails.strip() else []
+    else:
+        emails = [str(e).strip().lower() for e in (target_emails or []) if str(e).strip()]
+    if not emails:
+        return False, [], "Không có địa chỉ Email nhận hợp lệ."
+
+    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    used_codes = set()
+    rows, codes = [], []
+    clean_name = str(exam_name or "Bài kiểm tra EMT").strip()
+    for em in emails:
+        code = "EMT" + "".join(random.choices(alphabet, k=3))
+        while code in used_codes:
+            code = "EMT" + "".join(random.choices(alphabet, k=3))
+        used_codes.add(code)
+        codes.append(code)
+        rows.append({
+            "sync_code": code,
+            "exam_name": clean_name,
+            "user_email": em,
+            "payload": payload
+        })
+
+    body = json.dumps(rows, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         f"{EQM_SUPABASE_URL}/rest/v1/emt_sync_exams",
         data=body,
@@ -272,15 +305,15 @@ def gui_dap_an_len_eqm(user_email, exam_name, payload):
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             if 200 <= resp.status < 300:
-                return True, sync_code, ""
-            return False, "", f"HTTP {resp.status}"
+                return True, codes, ""
+            return False, [], f"HTTP {resp.status}"
     except urllib.error.HTTPError as he:
         err_body = ""
         try: err_body = he.read().decode("utf-8", errors="ignore")
         except Exception: pass
-        return False, "", f"HTTP {he.code}: {err_body}"
+        return False, [], f"HTTP {he.code}: {err_body}"
     except Exception as ex:
-        return False, "", str(ex)
+        return False, [], str(ex)
 
 def main():
     # --- KHỞI TẠO KẾT NỐI ĐÁM MÂY SUPABASE ---
@@ -438,10 +471,16 @@ def main():
                                     eqm_info = ("warn", "⚠️ Đề này không có câu trắc nghiệm nào nên không gửi sang app EQM.")
                                 else:
                                     ten_bai = _lay_ten_bai_eqm()
-                                    ok_push, sync_code, err_push = gui_dap_an_len_eqm(st.session_state.get("email", ""), ten_bai, payload)
+                                    ds_email, _ = tach_danh_sach_email_eqm(
+                                        config.get('email_nhan_eqm', ''),
+                                        st.session_state.get("email", "")
+                                    )
+                                    ok_push, sync_codes, err_push = gui_dap_an_len_eqm(ds_email, ten_bai, payload)
                                     if ok_push:
                                         n_keys = len(payload.get("keys", {}))
-                                        eqm_info = ("ok", f"⚡ Đã gửi đáp án bài **\"{ten_bai}\"** ({n_keys} mã đề) sang app **Easy Q Mark**! • Mã đồng bộ dự phòng: **`{sync_code}`**")
+                                        ds_txt = ", ".join(ds_email)
+                                        ma_txt = ", ".join([f"`{c}`" for c in sync_codes])
+                                        eqm_info = ("ok", f"⚡ Đã gửi đáp án bài **\"{ten_bai}\"** ({n_keys} mã đề) tới **{len(ds_email)} tài khoản EQM** ({ds_txt})! • Mã đồng bộ: {ma_txt}")
                                     else:
                                         eqm_info = ("err", f"⚠️ Trộn đề xong nhưng gửi sang EQM thất bại: {err_push}")
                             st.session_state["last_eqm_info"] = eqm_info
@@ -469,17 +508,24 @@ def main():
                         if float(d4 or 0) > 0:
                             diem_txt += f" • Tự luận: **{_fmt_d(d4)}đ**"
 
+                    ds_email_xn, ds_email_sai = tach_danh_sach_email_eqm(
+                        config.get('email_nhan_eqm', ''),
+                        st.session_state.get("email", "")
+                    )
+                    email_hien_thi = ", ".join(ds_email_xn) if ds_email_xn else "*(Chưa có email hợp lệ)*"
+                    canh_bao_email = f"\n\n⚠️ **Email sai định dạng (sẽ bị bỏ qua):** `{', '.join(ds_email_sai)}`" if ds_email_sai else ""
                     canh_bao_0 = "\n\n*(Lưu ý: Điểm trắc nghiệm đang là 0 — nếu quên nhập, bấm Hủy để chỉnh ở Mục 5 bên trái)*" if (float(d1 or 0) + float(d2 or 0) + float(d3 or 0)) == 0 else ""
                     st.warning(
                         f"📱 **Gửi sang Easy Q Mark — Tên bài:** `{ten_bai_xac_nhan}`\n\n"
+                        f"📩 **Tài khoản EQM nhận ({len(ds_email_xn)}):** {email_hien_thi}{canh_bao_email}\n\n"
                         f"🎯 **Điểm thành phần là:** {diem_txt}\n\n"
                         f"👉 **Bạn có muốn trộn đề và gửi qua app chấm không?**{canh_bao_0}"
                     )
                     c_ok, c_no = st.columns(2)
-                    if c_ok.button("✅ Đồng ý — Trộn đề & Gửi qua EQM", type="primary", use_container_width=True):
+                    if c_ok.button("✅ Đồng ý — Trộn đề & Gửi qua EQM", type="primary", use_container_width=True, disabled=(len(ds_email_xn) == 0)):
                         st.session_state["confirm_tron_eqm"] = False
                         _thuc_hien_tron(gui_sang_eqm=True)
-                    if c_no.button("❌ Hủy (Chỉnh lại điểm)", use_container_width=True):
+                    if c_no.button("❌ Hủy (Chỉnh lại)", use_container_width=True):
                         st.session_state["confirm_tron_eqm"] = False
                         st.rerun()
 
