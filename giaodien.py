@@ -19,7 +19,7 @@ def khoi_tao_session_state():
         'ui_co_header': True, 'ui_co_footer': True, 'ui_tron_nhom': False,
         'ui_tron_mcq': True, 'ui_tron_ds': True,
         'ui_diem_p1': 0.0, 'ui_diem_p2': 0.0, 'ui_diem_p3': 0.0, 'ui_diem_p4': 0.0,
-        'ui_gui_eqm': True, 'ui_ten_bai_eqm': '',
+        'ui_gui_eqm': True, 'ui_ten_bai_eqm': '', 'ui_email_nhan_eqm': '',
         'ui_excel_mode': "Dọc nối tiếp (Mã | Câu | Đáp án)"
     }
     for key, val in defaults.items():
@@ -169,8 +169,15 @@ def hien_thi_sidebar(supabase=None):
                 key="ui_ten_bai_eqm",
                 placeholder="VD: Kiểm tra GK1 - Toán 12"
             )
+            config['email_nhan_eqm'] = st.text_area(
+                "Email nhận trên EQM (để trống = gửi cho mình):",
+                key="ui_email_nhan_eqm",
+                height=72,
+                placeholder="VD: gv1@gmail.com, gv2@gmail.com\n(Có thể nhập nhiều email cách nhau bằng dấu phẩy hoặc xuống dòng)"
+            )
         else:
             config['ten_bai_eqm'] = ""
+            config['email_nhan_eqm'] = ""
 
         # --- XUẤT EXCEL ---
         st.divider()
