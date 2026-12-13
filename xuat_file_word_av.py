@@ -1164,5 +1164,32 @@ def xuat_ket_qua(data_mixed, config, output_folder):
             import streamlit as st
             st.error(f"⚠️ Lỗi xuất Excel: {e}. Vui lòng kiểm tra xem đã chạy lệnh 'pip install openpyxl' chưa!")    
             
+    # [ĐỒNG BỘ EQM] Đóng gói toàn bộ mã đề & đáp án Trắc nghiệm cho Tiếng Anh / ĐGNL
+    if config.get('gui_eqm'):
+        eqm_keys = {}
+        p1_cnt = 0
+        for res_item in all_results:
+            eid = str(res_item['exam_id'])
+            tn_list = [
+                re.sub(r'[^ABCD]', '', str(it.get('key', '')).upper())[:1]
+                for it in res_item['items']
+                if it['type'] == 'QUESTION' and it.get('q_type') == 'TN'
+            ]
+            tn_str = "".join(tn_list)
+            if p1_cnt == 0:
+                p1_cnt = len(tn_str)
+            eqm_keys[eid] = f"{tn_str}##"
+
+        config['_eqm_payload'] = {
+            "keys": eqm_keys,
+            "p1_count": p1_cnt,
+            "p2_count": 0,
+            "p3_count": 0,
+            "p1_total": float(config.get('diem_p1', 0) or 0),
+            "p2_total": 0.0,
+            "p3_total": 0.0,
+            "subject_type": str(config.get('loai_mon', 'ENG'))
+        }
+
     zip_buffer.seek(0)
     return zip_buffer

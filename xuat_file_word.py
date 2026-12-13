@@ -1288,5 +1288,48 @@ def xuat_ket_qua(data_mixed, config, output_folder, stats):
             import streamlit as st
             st.error(f"⚠️ Lỗi xuất Excel: {e}. Vui lòng chạy lệnh 'pip install openpyxl' trong Terminal!")
             
+    # [ĐỒNG BỘ EQM] Đóng gói toàn bộ mã đề, đáp án và điểm từng phần cho KHTN/KHXH
+    if config.get('gui_eqm'):
+        def _detect_eqm_type(key_val):
+            k_up = str(key_val).strip().upper()
+            if k_up == 'TL' or 'TỰ LUẬN' in k_up: return 'TL'
+            clean_tn = k_up.replace(".", "").replace(")", "").strip()
+            if clean_tn in ['A', 'B', 'C', 'D']: return 'TN'
+            clean_ds = re.sub(r'[^TFĐS]', '', k_up)
+            if len(clean_ds) == 4: return 'DS'
+            return 'TLN'
+
+        eqm_keys = {}
+        p1_cnt = p2_cnt = p3_cnt = 0
+        for res_item in all_results:
+            eid = str(res_item['exam_id'])
+            b_tn, b_ds, b_tln = [], [], []
+            for it in res_item['items']:
+                if it['type'] == 'QUESTION':
+                    rt = _detect_eqm_type(it.get('key', ''))
+                    if rt == 'TN': b_tn.append(it)
+                    elif rt == 'DS': b_ds.append(it)
+                    elif rt == 'TLN': b_tln.append(it)
+            if p1_cnt == 0 and p2_cnt == 0 and p3_cnt == 0:
+                p1_cnt, p2_cnt, p3_cnt = len(b_tn), len(b_ds), len(b_tln)
+            tn_str = "".join([re.sub(r'[^ABCD]', '', str(it.get('key', '')).upper())[:1] for it in b_tn])
+            ds_chunks = []
+            for it in b_ds:
+                c_ds = re.sub(r'[^TFtfDdSsĐđ]', '', str(it.get('key', '')))
+                ds_chunks.append("".join(['Đ' if ch.upper() in ['T', 'D', 'Đ'] else 'S' for ch in c_ds[:4]]).ljust(4, 'S'))
+            tln_chunks = [str(it.get('key', '')).strip().replace('.', ',') for it in b_tln]
+            eqm_keys[eid] = f"{tn_str}#{'_'.join(ds_chunks)}#{'_'.join(tln_chunks)}"
+
+        config['_eqm_payload'] = {
+            "keys": eqm_keys,
+            "p1_count": p1_cnt,
+            "p2_count": p2_cnt,
+            "p3_count": p3_cnt,
+            "p1_total": float(config.get('diem_p1', 0) or 0),
+            "p2_total": float(config.get('diem_p2', 0) or 0),
+            "p3_total": float(config.get('diem_p3', 0) or 0),
+            "subject_type": "MON_KHAC"
+        }
+
     zip_buffer.seek(0)
     return zip_buffer

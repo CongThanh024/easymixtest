@@ -19,6 +19,7 @@ def khoi_tao_session_state():
         'ui_co_header': True, 'ui_co_footer': True, 'ui_tron_nhom': False,
         'ui_tron_mcq': True, 'ui_tron_ds': True,
         'ui_diem_p1': 0.0, 'ui_diem_p2': 0.0, 'ui_diem_p3': 0.0, 'ui_diem_p4': 0.0,
+        'ui_gui_eqm': True, 'ui_ten_bai_eqm': '',
         'ui_excel_mode': "Dọc nối tiếp (Mã | Câu | Đáp án)"
     }
     for key, val in defaults.items():
@@ -142,15 +143,34 @@ def hien_thi_sidebar(supabase=None):
         config['tron_ds'] = c_t2.checkbox("Đảo Đ/S", disabled=disable_ds, key="ui_tron_ds")
 
         # --- ĐIỂM SỐ ---
-        if config['loai_mon'] == 'MON_KHAC':
-            st.divider()
-            st.header("5. THANG ĐIỂM")
-            with st.expander("Nhập tổng điểm từng phần"):
+        st.divider()
+        st.header("5. THANG ĐIỂM")
+        with st.expander("Nhập tổng điểm từng phần", expanded=True):
+            if config['loai_mon'] == 'MON_KHAC':
                 d1, d2 = st.columns(2)
                 config['diem_p1'] = d1.number_input("P.I: TN", min_value=0.0, step=0.1, format="%.2f", key="ui_diem_p1")
                 config['diem_p2'] = d2.number_input("P.II: Đ/S", min_value=0.0, step=0.1, format="%.2f", key="ui_diem_p2")
                 config['diem_p3'] = d1.number_input("P.III: TLN", min_value=0.0, step=0.1, format="%.2f", key="ui_diem_p3")
                 config['diem_p4'] = d2.number_input("P.IV: TL", min_value=0.0, step=0.1, format="%.2f", key="ui_diem_p4")
+            else:
+                d1, d2 = st.columns(2)
+                config['diem_p1'] = d1.number_input("Trắc nghiệm (P.I)", min_value=0.0, step=0.1, format="%.2f", key="ui_diem_p1")
+                config['diem_p4'] = d2.number_input("Tự luận (nếu có)", min_value=0.0, step=0.1, format="%.2f", key="ui_diem_p4")
+                config['diem_p2'] = 0.0
+                config['diem_p3'] = 0.0
+
+        # --- THIẾT LẬP CHẤM BÀI APP EQM ---
+        st.divider()
+        st.subheader("📱 Thiết lập chấm bài app EQM")
+        config['gui_eqm'] = st.checkbox("Gửi đáp án qua EQM chấm", key="ui_gui_eqm")
+        if config['gui_eqm']:
+            config['ten_bai_eqm'] = st.text_input(
+                "Tên bài kiểm tra (EQM):",
+                key="ui_ten_bai_eqm",
+                placeholder="VD: Kiểm tra GK1 - Toán 12"
+            )
+        else:
+            config['ten_bai_eqm'] = ""
 
         # --- XUẤT EXCEL ---
         st.divider()
@@ -180,7 +200,7 @@ def hien_thi_sidebar(supabase=None):
                     'header_so', 'header_truong', 'header_to', 'header_kythi', 'header_namhoc', 'header_mon', 'header_thoigian',
                     'footer_gt1', 'footer_gt2', 'ui_loai_mon', 'ui_so_de', 'ui_che_do_ma', 'ui_ma_bat_dau', 'ui_kieu_ngau_nhien',
                     'ui_co_header', 'ui_co_footer', 'ui_tron_nhom', 'ui_tron_mcq', 'ui_tron_ds',
-                    'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_excel_mode'
+                    'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_gui_eqm', 'ui_excel_mode'
                 ]
                 du_lieu_luu = {k: st.session_state[k] for k in keys_to_save if k in st.session_state}
                 try:

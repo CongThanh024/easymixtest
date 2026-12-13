@@ -20,7 +20,7 @@ from streamlit_cookies_controller import CookieController
 st.set_page_config(page_title="App trộn đề chuyên nghiệp", page_icon="🛠", layout="wide")
 
 def reset_trang_thai_xu_ly():
-    keys = ['proc_res', 'stats', 'errs']
+    keys = ['proc_res', 'stats', 'errs', 'confirm_tron_eqm', 'last_mix_zip', 'last_eqm_info']
     for k in keys:
         if k in st.session_state: del st.session_state[k]
 
@@ -245,6 +245,43 @@ def hien_thi_trang_admin(supabase: Client):
                 st.rerun()
     except Exception as e:
         st.error(f"Lỗi truy xuất dữ liệu: {e}")        
+EQM_SUPABASE_URL = "https://vsepmijfdtpldxzpvbfj.supabase.co"
+EQM_SUPABASE_KEY = "sb_publishable_JAdXtrs5eEDZEZu1VM7whw_i2Dh-K6Y"
+
+def gui_dap_an_len_eqm(user_email, exam_name, payload):
+    import json, random, urllib.request, urllib.error
+    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    sync_code = "EMT" + "".join(random.choices(alphabet, k=3))
+    body = json.dumps({
+        "sync_code": sync_code,
+        "exam_name": str(exam_name or "Bài kiểm tra EMT").strip(),
+        "user_email": str(user_email or "").strip().lower(),
+        "payload": payload
+    }, ensure_ascii=False).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"{EQM_SUPABASE_URL}/rest/v1/emt_sync_exams",
+        data=body,
+        headers={
+            "apikey": EQM_SUPABASE_KEY,
+            "Content-Type": "application/json",
+            "Prefer": "return=representation"
+        },
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if 200 <= resp.status < 300:
+                return True, sync_code, ""
+            return False, "", f"HTTP {resp.status}"
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        try: err_body = he.read().decode("utf-8", errors="ignore")
+        except Exception: pass
+        return False, "", f"HTTP {he.code}: {err_body}"
+    except Exception as ex:
+        return False, "", str(ex)
+
 def main():
     # --- KHỞI TẠO KẾT NỐI ĐÁM MÂY SUPABASE ---
     try:
@@ -362,39 +399,98 @@ def main():
                 
                 st.divider()
                 
-                if st.button("🚀 TRỘN ĐỀ NGAY", type="primary"):
+                def _fmt_d(v):
+                    v = float(v or 0)
+                    return str(int(v)) if v.is_integer() else str(round(v, 2)).replace('.', ',')
+
+                def _lay_ten_bai_eqm():
+                    ten = str(config.get('ten_bai_eqm', '') or '').strip()
+                    if ten: return ten
+                    hd = config.get('header_data', {})
+                    ghep = " - ".join([x.strip() for x in [hd.get('ky_thi', ''), hd.get('mon', '')] if x and x.strip()])
+                    if ghep: return ghep
+                    return os.path.splitext(inputs['file_de_goc'].name)[0]
+
+                def _thuc_hien_tron(gui_sang_eqm=False):
                     out_dir = "TEST_TRON"
                     cleanup_folder(out_dir)
-                    
-                    with st.spinner("Đang xử lý..."):
+                    with st.spinner("Đang trộn đề và xuất file..."):
                         try:
-                            lst = []
-                            # HÀM TRỘN NHẬN LUỒNG SẠCH BONG (Đã cắt bỏ đuôi lỗi)
                             res['stream_sach'].seek(0)
-                            
                             if res['mon'] == 'MON_KHAC':
                                 lst = thuat_toan_tron.tron_de(res['stream_sach'], config['so_luong_de'], config)
                             else:
                                 lst = thuat_toan_tron_av.tron_de(res['stream_sach'], config['so_luong_de'], config)
 
-                            # --- BẬT/TẮT DEBUG: LƯU FILE RAW RA Ổ CỨNG (Bỏ dấu # để bật lại) ---
-                            # for item in lst:
-                            #     item['file_content'].save(os.path.join(out_dir, f"raw_made_{item['exam_id']}.docx"))
-                            # --------------------------------------------------------------------
-
-                            zip_buffer = None
+                            config.pop('_eqm_payload', None)
                             if res['mon'] == 'MON_KHAC':
                                 zip_buffer = xuat_file_word.xuat_ket_qua(lst, config, out_dir, stats)
                             else:
                                 zip_buffer = xuat_file_word_av.xuat_ket_qua(lst, config, out_dir)
 
-                            st.success("🎉 Xong!")
-                            if zip_buffer:
-                                st.download_button("📦 TẢI KẾT QUẢ ZIP", zip_buffer, "De_dapan.zip", "application/zip")
-                            else: st.error("Lỗi tạo file kết quả.")
-                                
+                            st.session_state["last_mix_zip"] = zip_buffer.getvalue() if zip_buffer else None
+                            eqm_info = None
+
+                            if gui_sang_eqm:
+                                payload = config.get('_eqm_payload')
+                                total_q_tn = (payload.get('p1_count', 0) + payload.get('p2_count', 0) + payload.get('p3_count', 0)) if payload else 0
+                                if not payload or total_q_tn == 0:
+                                    eqm_info = ("warn", "⚠️ Đề này không có câu trắc nghiệm nào nên không gửi sang app EQM.")
+                                else:
+                                    ten_bai = _lay_ten_bai_eqm()
+                                    ok_push, sync_code, err_push = gui_dap_an_len_eqm(st.session_state.get("email", ""), ten_bai, payload)
+                                    if ok_push:
+                                        n_keys = len(payload.get("keys", {}))
+                                        eqm_info = ("ok", f"⚡ Đã gửi đáp án bài **\"{ten_bai}\"** ({n_keys} mã đề) sang app **Easy Q Mark**! • Mã đồng bộ dự phòng: **`{sync_code}`**")
+                                    else:
+                                        eqm_info = ("err", f"⚠️ Trộn đề xong nhưng gửi sang EQM thất bại: {err_push}")
+                            st.session_state["last_eqm_info"] = eqm_info
                         except Exception as e:
                             st.error(f"Lỗi: {e}"); st.exception(e)
+
+                if st.button("🚀 TRỘN ĐỀ NGAY", type="primary"):
+                    st.session_state.pop("last_mix_zip", None)
+                    st.session_state.pop("last_eqm_info", None)
+                    if config.get('gui_eqm'):
+                        st.session_state["confirm_tron_eqm"] = True
+                    else:
+                        st.session_state["confirm_tron_eqm"] = False
+                        _thuc_hien_tron(gui_sang_eqm=False)
+
+                if st.session_state.get("confirm_tron_eqm") and config.get('gui_eqm'):
+                    ten_bai_xac_nhan = _lay_ten_bai_eqm()
+                    d1, d2, d3, d4 = config.get('diem_p1', 0), config.get('diem_p2', 0), config.get('diem_p3', 0), config.get('diem_p4', 0)
+                    if res['mon'] == 'MON_KHAC':
+                        diem_txt = f"Phần I (TN): **{_fmt_d(d1)}đ** • Phần II (Đ/S): **{_fmt_d(d2)}đ** • Phần III (TLN): **{_fmt_d(d3)}đ**"
+                        if float(d4 or 0) > 0:
+                            diem_txt += f" • Phần IV (TL): **{_fmt_d(d4)}đ**"
+                    else:
+                        diem_txt = f"Trắc nghiệm (P.I): **{_fmt_d(d1)}đ**"
+                        if float(d4 or 0) > 0:
+                            diem_txt += f" • Tự luận: **{_fmt_d(d4)}đ**"
+
+                    canh_bao_0 = "\n\n*(Lưu ý: Điểm trắc nghiệm đang là 0 — nếu quên nhập, bấm Hủy để chỉnh ở Mục 5 bên trái)*" if (float(d1 or 0) + float(d2 or 0) + float(d3 or 0)) == 0 else ""
+                    st.warning(
+                        f"📱 **Gửi sang Easy Q Mark — Tên bài:** `{ten_bai_xac_nhan}`\n\n"
+                        f"🎯 **Điểm thành phần là:** {diem_txt}\n\n"
+                        f"👉 **Bạn có muốn trộn đề và gửi qua app chấm không?**{canh_bao_0}"
+                    )
+                    c_ok, c_no = st.columns(2)
+                    if c_ok.button("✅ Đồng ý — Trộn đề & Gửi qua EQM", type="primary", use_container_width=True):
+                        st.session_state["confirm_tron_eqm"] = False
+                        _thuc_hien_tron(gui_sang_eqm=True)
+                    if c_no.button("❌ Hủy (Chỉnh lại điểm)", use_container_width=True):
+                        st.session_state["confirm_tron_eqm"] = False
+                        st.rerun()
+
+                if st.session_state.get("last_mix_zip"):
+                    st.success("🎉 Trộn đề xong!")
+                    eqm_info = st.session_state.get("last_eqm_info")
+                    if eqm_info:
+                        if eqm_info[0] == "ok": st.info(eqm_info[1])
+                        elif eqm_info[0] == "warn": st.warning(eqm_info[1])
+                        else: st.error(eqm_info[1])
+                    st.download_button("📦 TẢI KẾT QUẢ ZIP", st.session_state["last_mix_zip"], "De_dapan.zip", "application/zip")
 
 if __name__ == "__main__":
     main()
