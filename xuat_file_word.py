@@ -1328,6 +1328,7 @@ def xuat_ket_qua(data_mixed, config, output_folder, stats):
             "p1_total": float(config.get('diem_p1', 0) or 0),
             "p2_total": float(config.get('diem_p2', 0) or 0),
             "p3_total": float(config.get('diem_p3', 0) or 0),
+            "template_id": str(config.get('mau_giay_eqm', 'auto') or 'auto'),
             "subject_type": "MON_KHAC"
         }
 

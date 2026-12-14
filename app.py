@@ -515,8 +515,10 @@ def main():
                     email_hien_thi = ", ".join(ds_email_xn) if ds_email_xn else "*(Chưa có email hợp lệ)*"
                     canh_bao_email = f"\n\n⚠️ **Email sai định dạng (sẽ bị bỏ qua):** `{', '.join(ds_email_sai)}`" if ds_email_sai else ""
                     canh_bao_0 = "\n\n*(Lưu ý: Điểm trắc nghiệm đang là 0 — nếu quên nhập, bấm Hủy để chỉnh ở Mục 5 bên trái)*" if (float(d1 or 0) + float(d2 or 0) + float(d3 or 0)) == 0 else ""
+                    mau_giay_xn = config.get('mau_giay_eqm_label') or "Mẫu mặc định (Tự động theo số câu)"
                     st.warning(
                         f"📱 **Gửi sang Easy Q Mark — Tên bài:** `{ten_bai_xac_nhan}`\n\n"
+                        f"📄 **Mẫu phiếu giấy:** {mau_giay_xn}\n\n"
                         f"📩 **Tài khoản EQM nhận ({len(ds_email_xn)}):** {email_hien_thi}{canh_bao_email}\n\n"
                         f"🎯 **Điểm thành phần là:** {diem_txt}\n\n"
                         f"👉 **Bạn có muốn trộn đề và gửi qua app chấm không?**{canh_bao_0}"

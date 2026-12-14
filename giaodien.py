@@ -19,7 +19,7 @@ def khoi_tao_session_state():
         'ui_co_header': True, 'ui_co_footer': True, 'ui_tron_nhom': False,
         'ui_tron_mcq': True, 'ui_tron_ds': True,
         'ui_diem_p1': 0.0, 'ui_diem_p2': 0.0, 'ui_diem_p3': 0.0, 'ui_diem_p4': 0.0,
-        'ui_gui_eqm': True, 'ui_ten_bai_eqm': '', 'ui_email_nhan_eqm': '',
+        'ui_gui_eqm': True, 'ui_ten_bai_eqm': '', 'ui_mau_giay_eqm': "Mẫu mặc định (Tự động theo số câu)", 'ui_email_nhan_eqm': '',
         'ui_excel_mode': "Dọc nối tiếp (Mã | Câu | Đáp án)"
     }
     for key, val in defaults.items():
@@ -169,6 +169,21 @@ def hien_thi_sidebar(supabase=None):
                 key="ui_ten_bai_eqm",
                 placeholder="VD: Kiểm tra GK1 - Toán 12"
             )
+            mau_giay_opts = {
+                "Mẫu mặc định (Tự động theo số câu)": "auto",
+                "Mẫu 1 — Phiếu A5 EQM (10-3-4)": "1",
+                "Mẫu 2 — Phiếu A4 EQM (40-8-6)": "2",
+                "Mẫu 3 — TNMaker A4 (CV 1239)": "3",
+                "Mẫu 4 — QM 2025 A4 (CV 1239)": "4",
+                "Mẫu 5 — TNMaker Có Phách TL A4 (CV 1239)": "5",
+                "Mẫu 6 — QM 2025 Có Phách TL A4 (CV 1239)": "6"
+            }
+            if st.session_state.get("ui_mau_giay_eqm") not in mau_giay_opts:
+                st.session_state["ui_mau_giay_eqm"] = "Mẫu mặc định (Tự động theo số câu)"
+            chon_mau = st.selectbox("Mẫu phiếu giấy chấm (EQM):", list(mau_giay_opts.keys()), key="ui_mau_giay_eqm")
+            config['mau_giay_eqm'] = mau_giay_opts[chon_mau]
+            config['mau_giay_eqm_label'] = chon_mau
+
             config['email_nhan_eqm'] = st.text_area(
                 "Email nhận trên EQM (để trống = gửi cho mình):",
                 key="ui_email_nhan_eqm",
@@ -177,6 +192,8 @@ def hien_thi_sidebar(supabase=None):
             )
         else:
             config['ten_bai_eqm'] = ""
+            config['mau_giay_eqm'] = "auto"
+            config['mau_giay_eqm_label'] = ""
             config['email_nhan_eqm'] = ""
 
         # --- XUẤT EXCEL ---
@@ -207,7 +224,7 @@ def hien_thi_sidebar(supabase=None):
                     'header_so', 'header_truong', 'header_to', 'header_kythi', 'header_namhoc', 'header_mon', 'header_thoigian',
                     'footer_gt1', 'footer_gt2', 'ui_loai_mon', 'ui_so_de', 'ui_che_do_ma', 'ui_ma_bat_dau', 'ui_kieu_ngau_nhien',
                     'ui_co_header', 'ui_co_footer', 'ui_tron_nhom', 'ui_tron_mcq', 'ui_tron_ds',
-                    'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_gui_eqm', 'ui_excel_mode'
+                    'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_gui_eqm', 'ui_mau_giay_eqm', 'ui_excel_mode'
                 ]
                 du_lieu_luu = {k: st.session_state[k] for k in keys_to_save if k in st.session_state}
                 try:
