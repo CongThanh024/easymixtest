@@ -763,11 +763,10 @@ def generate_dapan_tonghop_av(doc_base, all_results, config):
                 tbl_qr.autofit = False
                 tbl_qr.columns[0].width = Cm(9.48); tbl_qr.columns[1].width = Cm(9.48)
                 
-                # Cấu hình bảng ẩn (xóa viền) - ĐÃ SỬA LỖI CHẾT FILE
+                # Cấu hình bảng ẩn (xóa viền an toàn cho ô)
                 for row in tbl_qr.rows:
                     for cell in row.cells:
                         tcPr = cell._element.get_or_add_tcPr(); tcB = OxmlElement('w:tcBorders')
-                        # CHỈ DÙNG 4 CẠNH CHO Ô (CELL). Bỏ insideH và insideV
                         for b in ['top', 'left', 'bottom', 'right']:
                             e = OxmlElement(f'w:{b}'); e.set(qn('w:val'), 'nil'); tcB.append(e)
                         tcPr.append(tcB)
@@ -783,6 +782,26 @@ def generate_dapan_tonghop_av(doc_base, all_results, config):
                 add_qr_to_cell(tbl_qr.cell(0,1), qm_json, "QM")
         except Exception as e:
             doc_base.add_paragraph().add_run(f"[LỖI TẠO QR CODE: {str(e)}]").font.color.rgb = RGBColor(255, 0, 0)
+
+    # In Mã tạo nhanh EQM (nằm ngay dưới 2 mã QR nếu 100% TN, hoặc cuối file nếu có Tự luận)
+    has_tn_av = any(
+        item.get('q_type') == 'TN'
+        for res in sorted_results for item in res['items']
+        if item['type'] == 'QUESTION'
+    )
+    eqm_code = str(config.get('_eqm_sync_code', '') or '').strip()
+    if has_tn_av and eqm_code:
+        p_eqm = doc_base.add_paragraph()
+        p_eqm.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_eqm.paragraph_format.space_before = Pt(10)
+        p_eqm.paragraph_format.space_after = Pt(2)
+        format_run(p_eqm.add_run("Mã tạo nhanh bài chấm trên App Easy Q Mark (EQM): "), bold=True, size=12, color=COLOR_BLUE)
+        format_run(p_eqm.add_run(eqm_code), bold=True, size=14, color=RGBColor(220, 38, 38))
+        p_eqm_note = doc_base.add_paragraph()
+        p_eqm_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_eqm_note.paragraph_format.space_before = Pt(0)
+        p_eqm_note.paragraph_format.space_after = Pt(8)
+        format_run(p_eqm_note.add_run("(Mở EQM → Lấy bài kiểm tra từ Easy Mix Test → Nhập mã trên. Mã có hiệu lực sau khi GV phát hành trên EMT)"), italic=True, size=10, color=RGBColor(71, 85, 105))
 
 def generate_dapan_tonghop_av(doc_base, all_results, config):
     if not all_results: return
@@ -1165,7 +1184,7 @@ def xuat_ket_qua(data_mixed, config, output_folder):
             st.error(f"⚠️ Lỗi xuất Excel: {e}. Vui lòng kiểm tra xem đã chạy lệnh 'pip install openpyxl' chưa!")    
             
     # [ĐỒNG BỘ EQM] Đóng gói toàn bộ mã đề & đáp án Trắc nghiệm cho Tiếng Anh / ĐGNL
-    if config.get('gui_eqm'):
+    if True:
         eqm_keys = {}
         p1_cnt = 0
         for res_item in all_results:

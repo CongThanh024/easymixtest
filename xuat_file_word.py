@@ -706,6 +706,23 @@ def generate_dapan_tonghop(doc_base, all_results, config):
 
                     add_qr_to_cell(tbl_qr.cell(0,0), tnmaker_json, "TNMaker")
                     add_qr_to_cell(tbl_qr.cell(0,1), qm_json, "QM")
+                    has_tn_q = any(
+                        len(mapped_data[eid]['TN']) + len(mapped_data[eid]['DS']) + len(mapped_data[eid]['TLN']) > 0
+                        for eid in sorted_exam_ids
+                    )
+                    eqm_code = str(config.get('_eqm_sync_code', '') or '').strip()
+                    if has_tn_q and eqm_code:
+                        p_eqm = doc_base.add_paragraph()
+                        p_eqm.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_eqm.paragraph_format.space_before = Pt(8)
+                        p_eqm.paragraph_format.space_after = Pt(2)
+                        format_run(p_eqm.add_run("Mã tạo nhanh bài chấm trên App Easy Q Mark (EQM): "), bold=True, size=12, color=COLOR_BLUE)
+                        format_run(p_eqm.add_run(eqm_code), bold=True, size=14, color=RGBColor(220, 38, 38))
+                        p_eqm_note = doc_base.add_paragraph()
+                        p_eqm_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_eqm_note.paragraph_format.space_before = Pt(0)
+                        p_eqm_note.paragraph_format.space_after = Pt(8)
+                        format_run(p_eqm_note.add_run("(Mở EQM → Lấy bài kiểm tra từ Easy Mix Test → Nhập mã trên. Mã có hiệu lực sau khi GV phát hành trên EMT)"), italic=True, size=10, color=RGBColor(71, 85, 105))
             except Exception as e:
                 doc_base.add_paragraph().add_run(f"[LỖI TẠO QR CODE: {str(e)}]").font.color.rgb = RGBColor(255, 0, 0)
         # --- KẾT THÚC CHÈN BẢNG MÃ QR ---
@@ -1289,7 +1306,7 @@ def xuat_ket_qua(data_mixed, config, output_folder, stats):
             st.error(f"⚠️ Lỗi xuất Excel: {e}. Vui lòng chạy lệnh 'pip install openpyxl' trong Terminal!")
             
     # [ĐỒNG BỘ EQM] Đóng gói toàn bộ mã đề, đáp án và điểm từng phần cho KHTN/KHXH
-    if config.get('gui_eqm'):
+    if True:
         def _detect_eqm_type(key_val):
             k_up = str(key_val).strip().upper()
             if k_up == 'TL' or 'TỰ LUẬN' in k_up: return 'TL'

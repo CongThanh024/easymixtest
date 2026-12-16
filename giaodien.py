@@ -19,7 +19,7 @@ def khoi_tao_session_state():
         'ui_co_header': True, 'ui_co_footer': True, 'ui_tron_nhom': False,
         'ui_tron_mcq': True, 'ui_tron_ds': True,
         'ui_diem_p1': 0.0, 'ui_diem_p2': 0.0, 'ui_diem_p3': 0.0, 'ui_diem_p4': 0.0,
-        'ui_gui_eqm': True, 'ui_ten_bai_eqm': '', 'ui_mau_giay_eqm': "Mẫu mặc định (Tự động theo số câu)", 'ui_email_nhan_eqm': '',
+        'ui_gui_eqm': False, 'ui_ten_bai_eqm': '', 'ui_mau_giay_eqm': "Mẫu mặc định (Tự động theo số câu)", 'ui_email_nhan_eqm': '',
         'ui_excel_mode': "Dọc nối tiếp (Mã | Câu | Đáp án)"
     }
     for key, val in defaults.items():
@@ -162,39 +162,37 @@ def hien_thi_sidebar(supabase=None):
         # --- THIẾT LẬP CHẤM BÀI APP EQM ---
         st.divider()
         st.subheader("📱 Thiết lập chấm bài app EQM")
-        config['gui_eqm'] = st.checkbox("Gửi đáp án qua EQM chấm", key="ui_gui_eqm")
-        if config['gui_eqm']:
-            config['ten_bai_eqm'] = st.text_input(
-                "Tên bài kiểm tra (EQM):",
-                key="ui_ten_bai_eqm",
-                placeholder="VD: Kiểm tra GK1 - Toán 12"
-            )
-            mau_giay_opts = {
-                "Mẫu mặc định (Tự động theo số câu)": "auto",
-                "Mẫu 1 — Phiếu A5 EQM (10-3-4)": "1",
-                "Mẫu 2 — Phiếu A4 EQM (40-8-6)": "2",
-                "Mẫu 3 — TNMaker A4 (CV 1239)": "3",
-                "Mẫu 4 — QM 2025 A4 (CV 1239)": "4",
-                "Mẫu 5 — TNMaker Có Phách TL A4 (CV 1239)": "5",
-                "Mẫu 6 — QM 2025 Có Phách TL A4 (CV 1239)": "6"
-            }
-            if st.session_state.get("ui_mau_giay_eqm") not in mau_giay_opts:
-                st.session_state["ui_mau_giay_eqm"] = "Mẫu mặc định (Tự động theo số câu)"
-            chon_mau = st.selectbox("Mẫu phiếu giấy chấm (EQM):", list(mau_giay_opts.keys()), key="ui_mau_giay_eqm")
-            config['mau_giay_eqm'] = mau_giay_opts[chon_mau]
-            config['mau_giay_eqm_label'] = chon_mau
+        st.caption("🔐 Mặc định: Trộn xong tự lưu kín vào **Kho 10 bài gần nhất** (chưa đẩy lên EQM). Thi xong mới phát hành để chống lộ đáp án.")
+        config['ten_bai_eqm'] = st.text_input(
+            "Tên bài kiểm tra (EQM):",
+            key="ui_ten_bai_eqm",
+            placeholder="VD: Kiểm tra GK1 - Toán 12"
+        )
+        mau_giay_opts = {
+            "Mẫu mặc định (Tự động theo số câu)": "auto",
+            "Mẫu 1 — Phiếu A5 EQM (10-3-4)": "1",
+            "Mẫu 2 — Phiếu A4 EQM (40-8-6)": "2",
+            "Mẫu 3 — TNMaker A4 (CV 1239)": "3",
+            "Mẫu 4 — QM 2025 A4 (CV 1239)": "4",
+            "Mẫu 5 — TNMaker Có Phách TL A4 (CV 1239)": "5",
+            "Mẫu 6 — QM 2025 Có Phách TL A4 (CV 1239)": "6"
+        }
+        if st.session_state.get("ui_mau_giay_eqm") not in mau_giay_opts:
+            st.session_state["ui_mau_giay_eqm"] = "Mẫu mặc định (Tự động theo số câu)"
+        chon_mau = st.selectbox("Mẫu phiếu giấy chấm (EQM):", list(mau_giay_opts.keys()), key="ui_mau_giay_eqm")
+        config['mau_giay_eqm'] = mau_giay_opts[chon_mau]
+        config['mau_giay_eqm_label'] = chon_mau
 
-            config['email_nhan_eqm'] = st.text_area(
-                "Email nhận trên EQM (để trống = gửi cho mình):",
-                key="ui_email_nhan_eqm",
-                height=72,
-                placeholder="VD: gv1@gmail.com, gv2@gmail.com\n(Có thể nhập nhiều email cách nhau bằng dấu phẩy hoặc xuống dòng)"
-            )
-        else:
-            config['ten_bai_eqm'] = ""
-            config['mau_giay_eqm'] = "auto"
-            config['mau_giay_eqm_label'] = ""
-            config['email_nhan_eqm'] = ""
+        config['email_nhan_eqm'] = st.text_area(
+            "Danh sách Email nhận mặc định (Tổ bộ môn):",
+            key="ui_email_nhan_eqm",
+            height=72,
+            placeholder="Để trống = gửi cho mình. Nhập nhiều email cách nhau bằng dấu phẩy hoặc xuống dòng."
+        )
+        config['gui_eqm'] = st.checkbox(
+            "⚡ Gửi ngay sang EQM sau khi trộn (chỉ dùng cho KT thường xuyên)",
+            key="ui_gui_eqm"
+        )
 
         # --- XUẤT EXCEL ---
         st.divider()
@@ -224,7 +222,7 @@ def hien_thi_sidebar(supabase=None):
                     'header_so', 'header_truong', 'header_to', 'header_kythi', 'header_namhoc', 'header_mon', 'header_thoigian',
                     'footer_gt1', 'footer_gt2', 'ui_loai_mon', 'ui_so_de', 'ui_che_do_ma', 'ui_ma_bat_dau', 'ui_kieu_ngau_nhien',
                     'ui_co_header', 'ui_co_footer', 'ui_tron_nhom', 'ui_tron_mcq', 'ui_tron_ds',
-                    'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_gui_eqm', 'ui_mau_giay_eqm', 'ui_excel_mode'
+                    'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_gui_eqm', 'ui_mau_giay_eqm', 'ui_email_nhan_eqm', 'ui_excel_mode'
                 ]
                 du_lieu_luu = {k: st.session_state[k] for k in keys_to_save if k in st.session_state}
                 try:

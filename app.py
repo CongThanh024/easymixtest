@@ -265,55 +265,218 @@ def tach_danh_sach_email_eqm(raw_input, default_email):
             invalid.append(p)
     return valid, invalid
 
-def gui_dap_an_len_eqm(target_emails, exam_name, payload):
-    import json, random, urllib.request, urllib.error
-    if isinstance(target_emails, str):
-        emails = [target_emails.strip().lower()] if target_emails.strip() else []
-    else:
-        emails = [str(e).strip().lower() for e in (target_emails or []) if str(e).strip()]
-    if not emails:
-        return False, [], "Không có địa chỉ Email nhận hợp lệ."
-
+def tao_ma_dong_bo_eqm():
+    import random
     alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-    used_codes = set()
-    rows, codes = [], []
-    clean_name = str(exam_name or "Bài kiểm tra EMT").strip()
-    for em in emails:
-        code = "EMT" + "".join(random.choices(alphabet, k=3))
-        while code in used_codes:
-            code = "EMT" + "".join(random.choices(alphabet, k=3))
-        used_codes.add(code)
-        codes.append(code)
-        rows.append({
-            "sync_code": code,
-            "exam_name": clean_name,
-            "user_email": em,
-            "payload": payload
-        })
+    return "".join(random.choices(alphabet, k=4)) + "-" + "".join(random.choices(alphabet, k=4))
 
-    body = json.dumps(rows, ensure_ascii=False).encode("utf-8")
+def _derive_vault_keys(owner_email, secret_seed):
+    import hashlib
+    base = f"{secret_seed}|{str(owner_email or '').strip().lower()}".encode("utf-8")
+    return hashlib.sha256(b"EQM_ENC|" + base).digest(), hashlib.sha256(b"EQM_MAC|" + base).digest()
+
+def _xor_keystream(data, enc_key, nonce):
+    import hashlib
+    out = bytearray(len(data))
+    block_idx, pos = 0, 0
+    while pos < len(data):
+        ks = hashlib.sha256(enc_key + nonce + block_idx.to_bytes(4, "big")).digest()
+        chunk = data[pos:pos + 32]
+        for i, b in enumerate(chunk):
+            out[pos + i] = b ^ ks[i]
+        pos += len(chunk)
+        block_idx += 1
+    return bytes(out)
+
+def vault_encrypt_payload(payload, owner_email, secret_seed):
+    import base64, hashlib, hmac, json, zlib
+    enc_key, mac_key = _derive_vault_keys(owner_email, secret_seed)
+    raw = zlib.compress(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 6)
+    nonce = os.urandom(16)
+    ct = _xor_keystream(raw, enc_key, nonce)
+    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    return "EQM1:" + base64.b64encode(nonce + tag + ct).decode("ascii")
+
+def vault_decrypt_payload(token, owner_email, secret_seed):
+    import base64, hashlib, hmac, json, zlib
+    if not isinstance(token, str) or not token.startswith("EQM1:"):
+        raise ValueError("Định dạng dữ liệu mã hóa không hợp lệ.")
+    blob = base64.b64decode(token[5:])
+    if len(blob) < 49:
+        raise ValueError("Dữ liệu mã hóa bị hỏng.")
+    nonce, tag, ct = blob[:16], blob[16:48], blob[48:]
+    enc_key, mac_key = _derive_vault_keys(owner_email, secret_seed)
+    exp_tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, exp_tag):
+        raise ValueError("Không giải mã được dữ liệu bài thi.")
+    raw = _xor_keystream(ct, enc_key, nonce)
+    return json.loads(zlib.decompress(raw).decode("utf-8"))
+
+def tai_kho_10_de(supabase: Client, owner_email):
+    try:
+        res = supabase.table("users_data").select("kho_de_eqm").eq("email", owner_email).execute()
+        if res.data and isinstance(res.data[0].get("kho_de_eqm"), list):
+            return res.data[0]["kho_de_eqm"]
+    except Exception:
+        pass
+    return []
+
+def luu_vao_kho_10_de(supabase: Client, owner_email, secret_seed, sync_code, exam_name, mau_giay_label, payload, published=False, recipients=None):
+    from datetime import datetime
+    try:
+        kho = tai_kho_10_de(supabase, owner_email)
+        token = vault_encrypt_payload(payload, owner_email, secret_seed)
+        now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+        entry = {
+            "sync_code": sync_code,
+            "exam_name": str(exam_name or "Bài kiểm tra EMT").strip(),
+            "created_at": now_str,
+            "n_codes": len(payload.get("keys", {})),
+            "p1_count": int(payload.get("p1_count", 0) or 0),
+            "p2_count": int(payload.get("p2_count", 0) or 0),
+            "p3_count": int(payload.get("p3_count", 0) or 0),
+            "p1_total": float(payload.get("p1_total", 0) or 0),
+            "p2_total": float(payload.get("p2_total", 0) or 0),
+            "p3_total": float(payload.get("p3_total", 0) or 0),
+            "template_label": mau_giay_label or "Tự động theo số câu",
+            "published": bool(published),
+            "sent_at": now_str if published else "",
+            "recipients": list(recipients or []),
+            "enc_payload": token
+        }
+        kho = [x for x in kho if x.get("sync_code") != sync_code]
+        kho.insert(0, entry)
+        kho = kho[:10]  # Cuốn chiếu đúng 10 bài gần nhất
+        supabase.table("users_data").update({"kho_de_eqm": kho}).eq("email", owner_email).execute()
+        return True, ""
+    except Exception as ex:
+        return False, str(ex)
+
+def cap_nhat_trang_thai_kho(supabase: Client, owner_email, sync_code, published, recipients=None):
+    from datetime import datetime
+    try:
+        kho = tai_kho_10_de(supabase, owner_email)
+        now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+        for item in kho:
+            if item.get("sync_code") == sync_code:
+                item["published"] = bool(published)
+                item["sent_at"] = now_str if published else ""
+                item["recipients"] = list(recipients or []) if published else []
+                break
+        supabase.table("users_data").update({"kho_de_eqm": kho}).eq("email", owner_email).execute()
+        return True
+    except Exception:
+        return False
+
+def _goi_rpc_eqm(rpc_name, params_dict):
+    import json, urllib.request, urllib.error
+    body = json.dumps(params_dict, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
-        f"{EQM_SUPABASE_URL}/rest/v1/emt_sync_exams",
+        f"{EQM_SUPABASE_URL}/rest/v1/rpc/{rpc_name}",
         data=body,
         headers={
             "apikey": EQM_SUPABASE_KEY,
-            "Content-Type": "application/json",
-            "Prefer": "return=representation"
+            "Content-Type": "application/json"
         },
         method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
             if 200 <= resp.status < 300:
-                return True, codes, ""
-            return False, [], f"HTTP {resp.status}"
+                return True, (json.loads(raw) if raw else {}), ""
+            return False, None, f"HTTP {resp.status}"
     except urllib.error.HTTPError as he:
         err_body = ""
         try: err_body = he.read().decode("utf-8", errors="ignore")
         except Exception: pass
-        return False, [], f"HTTP {he.code}: {err_body}"
+        return False, None, f"HTTP {he.code}: {err_body}"
     except Exception as ex:
-        return False, [], str(ex)
+        return False, None, str(ex)
+
+def phat_hanh_de_len_eqm(sync_code, exam_name, owner_email, target_emails, payload):
+    ok, data, err = _goi_rpc_eqm("emt_publish_exam", {
+        "p_sync_code": sync_code,
+        "p_exam_name": str(exam_name or "Bài kiểm tra EMT").strip(),
+        "p_owner_email": str(owner_email or "").strip().lower(),
+        "p_recipient_emails": target_emails,
+        "p_payload": payload
+    })
+    return ok, err
+
+def thu_hoi_de_tren_eqm(sync_code, owner_email):
+    ok, data, err = _goi_rpc_eqm("emt_revoke_exam", {
+        "p_sync_code": sync_code,
+        "p_owner_email": str(owner_email or "").strip().lower()
+    })
+    return ok, err
+
+def hien_thi_kho_10_de_eqm(supabase: Client, secret_seed):
+    owner_email = st.session_state.get("email", "")
+    if not owner_email:
+        return
+    kho = tai_kho_10_de(supabase, owner_email)
+    with st.expander(f"🔐 KHO 10 BÀI THI GẦN NHẤT — PHÁT HÀNH SANG EQM ({len(kho)}/10)", expanded=False):
+        if not kho:
+            st.info("Chưa có bài thi nào trong kho. Khi bấm **TRỘN ĐỀ NGAY**, hệ thống sẽ tự lưu kín cuốn chiếu 10 bài gần nhất tại đây.")
+            return
+
+        labels = []
+        for idx, it in enumerate(kho):
+            tt = "✅ Đã gửi" if it.get("published") else "🔒 Chưa gửi"
+            labels.append(f"{idx + 1}. [{tt}] {it.get('exam_name', 'Bài thi')} — Mã: {it.get('sync_code', '')} ({it.get('created_at', '')} • {it.get('n_codes', 0)} mã đề)")
+
+        chon_idx = st.selectbox("Chọn bài kiểm tra cần gửi sang EQM:", range(len(kho)), format_func=lambda i: labels[i], key="vault_select_idx")
+        item = kho[chon_idx]
+        ma_bai = item.get("sync_code", "")
+
+        def _f(v):
+            v = float(v or 0)
+            return str(int(v)) if v.is_integer() else str(round(v, 2)).replace(".", ",")
+
+        trang_thai_txt = f"✅ **Đã phát hành** lúc {item.get('sent_at', '')} tới: `{', '.join(item.get('recipients', []))}`" if item.get("published") else "🔒 **Đang khóa kín trên EMT** (chưa đẩy lên EQM — an toàn trước giờ thi)"
+        st.markdown(
+            f"**Tên bài:** {item.get('exam_name', '')} &nbsp;|&nbsp; **Mã tạo nhanh (in trên `dapan_tonghop.docx`):** `{ma_bai}`\n\n"
+            f"**Cấu trúc:** {item.get('p1_count', 0)} TN ({_f(item.get('p1_total'))}đ) • {item.get('p2_count', 0)} Đ/S ({_f(item.get('p2_total'))}đ) • {item.get('p3_count', 0)} TLN ({_f(item.get('p3_total'))}đ) &nbsp;|&nbsp; **Phiếu:** {item.get('template_label', '')}\n\n"
+            f"**Trạng thái:** {trang_thai_txt}"
+        )
+
+        mac_dinh_emails = ", ".join(item.get("recipients") or []) or st.session_state.get("ui_email_nhan_eqm", "")
+        raw_emails = st.text_area(
+            "Danh sách Email giáo viên nhận trên EQM (để trống = gửi cho chính mình):",
+            value=mac_dinh_emails,
+            height=68,
+            key=f"vault_emails_{ma_bai}"
+        )
+        ds_ok, ds_sai = tach_danh_sach_email_eqm(raw_emails, owner_email)
+        if ds_sai:
+            st.warning(f"Email sai định dạng (sẽ bỏ qua): `{', '.join(ds_sai)}`")
+
+        c_send, c_rev = st.columns([2, 1])
+        btn_lbl = "📤 Cập nhật / Gửi thêm sang EQM" if item.get("published") else "📤 Phát hành & Gửi sang EQM"
+        if c_send.button(btn_lbl, type="primary", use_container_width=True, key=f"btn_pub_{ma_bai}", disabled=(len(ds_ok) == 0)):
+            try:
+                payload = vault_decrypt_payload(item["enc_payload"], owner_email, secret_seed)
+                ok, err = phat_hanh_de_len_eqm(ma_bai, item.get("exam_name", ""), owner_email, ds_ok, payload)
+                if ok:
+                    cap_nhat_trang_thai_kho(supabase, owner_email, ma_bai, True, ds_ok)
+                    st.success(f"🎉 Đã phát hành bài **\"{item.get('exam_name')}\"** (Mã: **`{ma_bai}`**) tới **{len(ds_ok)} tài khoản EQM**! Giáo viên trong tổ có thể mở EQM tải ngay hoặc nhập mã `{ma_bai}`.")
+                    time.sleep(1.2)
+                    st.rerun()
+                else:
+                    st.error(f"⚠️ Gửi sang EQM thất bại: {err}")
+            except Exception as ex:
+                st.error(f"⚠️ Lỗi giải mã bài thi: {ex}")
+
+        if c_rev.button("🔒 Thu hồi khỏi EQM", use_container_width=True, key=f"btn_rev_{ma_bai}", disabled=(not item.get("published"))):
+            ok, err = thu_hoi_de_tren_eqm(ma_bai, owner_email)
+            if ok:
+                cap_nhat_trang_thai_kho(supabase, owner_email, ma_bai, False, [])
+                st.warning(f"🔒 Đã thu hồi và xóa bài mã **`{ma_bai}`** khỏi máy chủ EQM (bản lưu dự phòng trong Kho 10 bài của bạn vẫn còn nguyên).")
+                time.sleep(1.2)
+                st.rerun()
+            else:
+                st.error(f"⚠️ Thu hồi thất bại: {err}")
 
 def main():
     # --- KHỞI TẠO KẾT NỐI ĐÁM MÂY SUPABASE ---
@@ -349,7 +512,8 @@ def main():
         6. **Đánh tổng số trang tự động:** (Đề có...trang), hãy bấm Trl+p để nhìn thấy số này.
         7. **Lưu cài đặt trộn:** Bấm nút lưu định dạng trộn (mục 7) để lần trộn sau đỡ tốn công thiết lập.
         """)
-
+    vault_secret = st.secrets.get("VAULT_SECRET", key)
+    hien_thi_kho_10_de_eqm(supabase, vault_secret)
     # 1. LOGIC CHUẨN HÓA (ĐÃ PHÂN 2 LUỒNG SẠCH/DƠ)
     if inputs['file_de_goc']:
         current_sig = f"{inputs['file_de_goc'].name}_{inputs['file_de_goc'].size}"
@@ -455,7 +619,10 @@ def main():
                             else:
                                 lst = thuat_toan_tron_av.tron_de(res['stream_sach'], config['so_luong_de'], config)
 
+                            sync_code = tao_ma_dong_bo_eqm()
+                            config['_eqm_sync_code'] = sync_code
                             config.pop('_eqm_payload', None)
+
                             if res['mon'] == 'MON_KHAC':
                                 zip_buffer = xuat_file_word.xuat_ket_qua(lst, config, out_dir, stats)
                             else:
@@ -464,25 +631,31 @@ def main():
                             st.session_state["last_mix_zip"] = zip_buffer.getvalue() if zip_buffer else None
                             eqm_info = None
 
-                            if gui_sang_eqm:
-                                payload = config.get('_eqm_payload')
-                                total_q_tn = (payload.get('p1_count', 0) + payload.get('p2_count', 0) + payload.get('p3_count', 0)) if payload else 0
-                                if not payload or total_q_tn == 0:
-                                    eqm_info = ("warn", "⚠️ Đề này không có câu trắc nghiệm nào nên không gửi sang app EQM.")
-                                else:
-                                    ten_bai = _lay_ten_bai_eqm()
-                                    ds_email, _ = tach_danh_sach_email_eqm(
-                                        config.get('email_nhan_eqm', ''),
-                                        st.session_state.get("email", "")
-                                    )
-                                    ok_push, sync_codes, err_push = gui_dap_an_len_eqm(ds_email, ten_bai, payload)
+                            payload = config.get('_eqm_payload')
+                            total_q_tn = (payload.get('p1_count', 0) + payload.get('p2_count', 0) + payload.get('p3_count', 0)) if payload else 0
+                            owner_email = st.session_state.get("email", "")
+                            ten_bai = _lay_ten_bai_eqm()
+                            mau_giay_lbl = config.get('mau_giay_eqm_label') or "Tự động theo số câu"
+
+                            if payload and total_q_tn > 0:
+                                if gui_sang_eqm:
+                                    ds_email, _ = tach_danh_sach_email_eqm(config.get('email_nhan_eqm', ''), owner_email)
+                                    ok_push, err_push = phat_hanh_de_len_eqm(sync_code, ten_bai, owner_email, ds_email, payload)
+                                    luu_vao_kho_10_de(supabase, owner_email, vault_secret, sync_code, ten_bai, mau_giay_lbl, payload, published=ok_push, recipients=ds_email if ok_push else [])
                                     if ok_push:
                                         n_keys = len(payload.get("keys", {}))
-                                        ds_txt = ", ".join(ds_email)
-                                        ma_txt = ", ".join([f"`{c}`" for c in sync_codes])
-                                        eqm_info = ("ok", f"⚡ Đã gửi đáp án bài **\"{ten_bai}\"** ({n_keys} mã đề) tới **{len(ds_email)} tài khoản EQM** ({ds_txt})! • Mã đồng bộ: {ma_txt}")
+                                        eqm_info = ("ok", f"⚡ Đã lưu vào Kho 10 bài & gửi ngay bài **\"{ten_bai}\"** ({n_keys} mã đề) tới **{len(ds_email)} tài khoản EQM** ({', '.join(ds_email)}) • Mã tạo nhanh: `{sync_code}`")
                                     else:
-                                        eqm_info = ("err", f"⚠️ Trộn đề xong nhưng gửi sang EQM thất bại: {err_push}")
+                                        eqm_info = ("err", f"⚠️ Đã lưu vào Kho 10 bài (mã `{sync_code}`) nhưng gửi ngay sang EQM thất bại: {err_push}")
+                                else:
+                                    ok_v, err_v = luu_vao_kho_10_de(supabase, owner_email, vault_secret, sync_code, ten_bai, mau_giay_lbl, payload, published=False, recipients=[])
+                                    if ok_v:
+                                        eqm_info = ("ok", f"🔐 Đã lưu kín bài **\"{ten_bai}\"** vào **Kho 10 bài gần nhất** (chưa gửi lên EQM để bảo mật) • Mã in trên `dapan_tonghop.docx`: **`{sync_code}`**. Khi thi xong, mở mục **Kho 10 bài thi gần nhất** ở trên để phát hành cho tổ chấm.")
+                                    else:
+                                        eqm_info = ("warn", f"⚠️ Trộn đề xong nhưng chưa lưu được vào Kho 10 bài (kiểm tra cột `kho_de_eqm` trên Supabase EMT): {err_v}")
+                            elif gui_sang_eqm:
+                                eqm_info = ("warn", "⚠️ Đề này không có câu trắc nghiệm nào nên không lưu/gửi sang EQM.")
+
                             st.session_state["last_eqm_info"] = eqm_info
                         except Exception as e:
                             st.error(f"Lỗi: {e}"); st.exception(e)
