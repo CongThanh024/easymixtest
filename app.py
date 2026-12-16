@@ -416,17 +416,17 @@ def hien_thi_kho_10_de_eqm(supabase: Client, secret_seed):
     if not owner_email:
         return
     kho = tai_kho_10_de(supabase, owner_email)
-    with st.expander(f"🔐 KHO 10 BÀI THI GẦN NHẤT — PHÁT HÀNH SANG EQM ({len(kho)}/10)", expanded=False):
+    with st.expander(f"🔐 KHO 10 BÀI KIỂM TRA GẦN NHẤT — PHÁT HÀNH SANG EQM ({len(kho)}/10)", expanded=False):
         if not kho:
-            st.info("Chưa có bài thi nào trong kho. Khi bấm **TRỘN ĐỀ NGAY**, hệ thống sẽ tự lưu kín cuốn chiếu 10 bài gần nhất tại đây.")
+            st.info("Chưa có bài kiểm tra nào trong kho. Khi bấm **TRỘN ĐỀ NGAY**, hệ thống sẽ tự lưu kín cuốn chiếu 10 bài gần nhất tại đây.")
             return
 
         labels = []
         for idx, it in enumerate(kho):
             tt = "✅ Đã gửi" if it.get("published") else "🔒 Chưa gửi"
-            labels.append(f"{idx + 1}. [{tt}] {it.get('exam_name', 'Bài thi')} — Mã: {it.get('sync_code', '')} ({it.get('created_at', '')} • {it.get('n_codes', 0)} mã đề)")
+            labels.append(f"{idx + 1}. [{tt}] {it.get('exam_name', 'Bài kiểm tra')} ({it.get('created_at', '')} • {it.get('n_codes', 0)} mã đề)")
 
-        chon_idx = st.selectbox("Chọn bài kiểm tra cần gửi sang EQM:", range(len(kho)), format_func=lambda i: labels[i], key="vault_select_idx")
+        chon_idx = st.selectbox("Chọn bài kiểm tra cần phát hành sang EQM:", range(len(kho)), format_func=lambda i: labels[i], key="vault_select_idx")
         item = kho[chon_idx]
         ma_bai = item.get("sync_code", "")
 
@@ -434,10 +434,10 @@ def hien_thi_kho_10_de_eqm(supabase: Client, secret_seed):
             v = float(v or 0)
             return str(int(v)) if v.is_integer() else str(round(v, 2)).replace(".", ",")
 
-        trang_thai_txt = f"✅ **Đã phát hành** lúc {item.get('sent_at', '')} tới: `{', '.join(item.get('recipients', []))}`" if item.get("published") else "🔒 **Đang khóa kín trên EMT** (chưa đẩy lên EQM — an toàn trước giờ thi)"
+        trang_thai_txt = f"✅ **Đã phát hành** lúc {item.get('sent_at', '')} tới: `{', '.join(item.get('recipients', []))}`" if item.get("published") else "🔒 **Đang khóa kín trên EMT** (chưa đẩy lên EQM — an toàn trước giờ kiểm tra)"
         st.markdown(
-            f"**Tên bài:** {item.get('exam_name', '')} &nbsp;|&nbsp; **Mã tạo nhanh (in trên `dapan_tonghop.docx`):** `{ma_bai}`\n\n"
-            f"**Cấu trúc:** {item.get('p1_count', 0)} TN ({_f(item.get('p1_total'))}đ) • {item.get('p2_count', 0)} Đ/S ({_f(item.get('p2_total'))}đ) • {item.get('p3_count', 0)} TLN ({_f(item.get('p3_total'))}đ) &nbsp;|&nbsp; **Phiếu:** {item.get('template_label', '')}\n\n"
+            f"**Tên bài kiểm tra:** {item.get('exam_name', '')} &nbsp;|&nbsp; **Phiếu:** {item.get('template_label', '')}\n\n"
+            f"**Cấu trúc:** {item.get('p1_count', 0)} TN ({_f(item.get('p1_total'))}đ) • {item.get('p2_count', 0)} Đ/S ({_f(item.get('p2_total'))}đ) • {item.get('p3_count', 0)} TLN ({_f(item.get('p3_total'))}đ)\n\n"
             f"**Trạng thái:** {trang_thai_txt}"
         )
 
@@ -457,22 +457,24 @@ def hien_thi_kho_10_de_eqm(supabase: Client, secret_seed):
         if c_send.button(btn_lbl, type="primary", use_container_width=True, key=f"btn_pub_{ma_bai}", disabled=(len(ds_ok) == 0)):
             try:
                 payload = vault_decrypt_payload(item["enc_payload"], owner_email, secret_seed)
+                if isinstance(payload, dict) and not payload.get("source"):
+                    payload["source"] = "Web"
                 ok, err = phat_hanh_de_len_eqm(ma_bai, item.get("exam_name", ""), owner_email, ds_ok, payload)
                 if ok:
                     cap_nhat_trang_thai_kho(supabase, owner_email, ma_bai, True, ds_ok)
-                    st.success(f"🎉 Đã phát hành bài **\"{item.get('exam_name')}\"** (Mã: **`{ma_bai}`**) tới **{len(ds_ok)} tài khoản EQM**! Giáo viên trong tổ có thể mở EQM tải ngay hoặc nhập mã `{ma_bai}`.")
+                    st.success(f"🎉 Đã phát hành bài kiểm tra **\"{item.get('exam_name')}\"** tới **{len(ds_ok)} tài khoản EQM**! Giáo viên mở EQM sẽ nhận được ngay.")
                     time.sleep(1.2)
                     st.rerun()
                 else:
                     st.error(f"⚠️ Gửi sang EQM thất bại: {err}")
             except Exception as ex:
-                st.error(f"⚠️ Lỗi giải mã bài thi: {ex}")
+                st.error(f"⚠️ Lỗi giải mã bài kiểm tra: {ex}")
 
         if c_rev.button("🔒 Thu hồi khỏi EQM", use_container_width=True, key=f"btn_rev_{ma_bai}", disabled=(not item.get("published"))):
             ok, err = thu_hoi_de_tren_eqm(ma_bai, owner_email)
             if ok:
                 cap_nhat_trang_thai_kho(supabase, owner_email, ma_bai, False, [])
-                st.warning(f"🔒 Đã thu hồi và xóa bài mã **`{ma_bai}`** khỏi máy chủ EQM (bản lưu dự phòng trong Kho 10 bài của bạn vẫn còn nguyên).")
+                st.warning(f"🔒 Đã thu hồi bài kiểm tra **\"{item.get('exam_name')}\"** khỏi máy chủ EQM (bản lưu dự phòng trong Kho 10 bài của bạn vẫn còn nguyên).")
                 time.sleep(1.2)
                 st.rerun()
             else:
@@ -620,7 +622,9 @@ def main():
                                 lst = thuat_toan_tron_av.tron_de(res['stream_sach'], config['so_luong_de'], config)
 
                             sync_code = tao_ma_dong_bo_eqm()
+                            ten_bai = _lay_ten_bai_eqm()
                             config['_eqm_sync_code'] = sync_code
+                            config['_eqm_exam_name'] = ten_bai
                             config.pop('_eqm_payload', None)
 
                             if res['mon'] == 'MON_KHAC':
@@ -634,7 +638,6 @@ def main():
                             payload = config.get('_eqm_payload')
                             total_q_tn = (payload.get('p1_count', 0) + payload.get('p2_count', 0) + payload.get('p3_count', 0)) if payload else 0
                             owner_email = st.session_state.get("email", "")
-                            ten_bai = _lay_ten_bai_eqm()
                             mau_giay_lbl = config.get('mau_giay_eqm_label') or "Tự động theo số câu"
 
                             if payload and total_q_tn > 0:
@@ -644,15 +647,15 @@ def main():
                                     luu_vao_kho_10_de(supabase, owner_email, vault_secret, sync_code, ten_bai, mau_giay_lbl, payload, published=ok_push, recipients=ds_email if ok_push else [])
                                     if ok_push:
                                         n_keys = len(payload.get("keys", {}))
-                                        eqm_info = ("ok", f"⚡ Đã lưu vào Kho 10 bài & gửi ngay bài **\"{ten_bai}\"** ({n_keys} mã đề) tới **{len(ds_email)} tài khoản EQM** ({', '.join(ds_email)}) • Mã tạo nhanh: `{sync_code}`")
+                                        eqm_info = ("ok", f"⚡ Đã lưu vào Kho 10 bài & gửi ngay bài kiểm tra **\"{ten_bai}\"** ({n_keys} mã đề) tới **{len(ds_email)} tài khoản EQM** ({', '.join(ds_email)})! Mã QR toàn bài kiểm tra cũng đã được in sẵn trong `dapan_tonghop.docx`.")
                                     else:
-                                        eqm_info = ("err", f"⚠️ Đã lưu vào Kho 10 bài (mã `{sync_code}`) nhưng gửi ngay sang EQM thất bại: {err_push}")
+                                        eqm_info = ("err", f"⚠️ Đã lưu vào Kho 10 bài kiểm tra nhưng gửi ngay sang EQM thất bại: {err_push}")
                                 else:
                                     ok_v, err_v = luu_vao_kho_10_de(supabase, owner_email, vault_secret, sync_code, ten_bai, mau_giay_lbl, payload, published=False, recipients=[])
                                     if ok_v:
-                                        eqm_info = ("ok", f"🔐 Đã lưu kín bài **\"{ten_bai}\"** vào **Kho 10 bài gần nhất** (chưa gửi lên EQM để bảo mật) • Mã in trên `dapan_tonghop.docx`: **`{sync_code}`**. Khi thi xong, mở mục **Kho 10 bài thi gần nhất** ở trên để phát hành cho tổ chấm.")
+                                        eqm_info = ("ok", f"🔐 Đã lưu kín bài kiểm tra **\"{ten_bai}\"** vào **Kho 10 bài kiểm tra gần nhất** (chưa gửi lên EQM để bảo mật) và đã in **Mã QR toàn bài kiểm tra** trong `dapan_tonghop.docx`. Khi kiểm tra xong, mở mục **Kho 10 bài kiểm tra gần nhất** ở trên để phát hành cho tổ chấm.")
                                     else:
-                                        eqm_info = ("warn", f"⚠️ Trộn đề xong nhưng chưa lưu được vào Kho 10 bài (kiểm tra cột `kho_de_eqm` trên Supabase EMT): {err_v}")
+                                        eqm_info = ("warn", f"⚠️ Trộn đề xong nhưng chưa lưu được vào Kho 10 bài kiểm tra: {err_v}")
                             elif gui_sang_eqm:
                                 eqm_info = ("warn", "⚠️ Đề này không có câu trắc nghiệm nào nên không lưu/gửi sang EQM.")
 

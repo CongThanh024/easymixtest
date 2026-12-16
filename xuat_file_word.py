@@ -710,19 +710,76 @@ def generate_dapan_tonghop(doc_base, all_results, config):
                         len(mapped_data[eid]['TN']) + len(mapped_data[eid]['DS']) + len(mapped_data[eid]['TLN']) > 0
                         for eid in sorted_exam_ids
                     )
-                    eqm_code = str(config.get('_eqm_sync_code', '') or '').strip()
-                    if has_tn_q and eqm_code:
-                        p_eqm = doc_base.add_paragraph()
-                        p_eqm.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                        p_eqm.paragraph_format.space_before = Pt(8)
-                        p_eqm.paragraph_format.space_after = Pt(2)
-                        format_run(p_eqm.add_run("Mã tạo nhanh bài chấm trên App Easy Q Mark (EQM): "), bold=True, size=12, color=COLOR_BLUE)
-                        format_run(p_eqm.add_run(eqm_code), bold=True, size=14, color=RGBColor(220, 38, 38))
-                        p_eqm_note = doc_base.add_paragraph()
-                        p_eqm_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                        p_eqm_note.paragraph_format.space_before = Pt(0)
-                        p_eqm_note.paragraph_format.space_after = Pt(8)
-                        format_run(p_eqm_note.add_run("(Mở EQM → Lấy bài kiểm tra từ Easy Mix Test → Nhập mã trên. Mã có hiệu lực sau khi GV phát hành trên EMT)"), italic=True, size=10, color=RGBColor(71, 85, 105))
+                    if has_tn_q:
+                        try:
+                            import base64, zlib
+                            def _eqm_num(v):
+                                v = round(float(v or 0), 3)
+                                return int(v) if v.is_integer() else v
+
+                            eqm_k_dict = {}
+                            c_p1 = c_p2 = c_p3 = 0
+                            for eid in sorted_exam_ids:
+                                my_b = mapped_data[eid]
+                                if c_p1 == 0 and c_p2 == 0 and c_p3 == 0:
+                                    c_p1, c_p2, c_p3 = len(my_b['TN']), len(my_b['DS']), len(my_b['TLN'])
+                                tn_s = "".join([re.sub(r'[^ABCD]', '', str(it.get('key', '')).upper())[:1] or '-' for it in my_b['TN']])
+                                ds_list = []
+                                for it in my_b['DS']:
+                                    c_ds = re.sub(r'[^TFtfDdSsĐđ]', '', str(it.get('key', '')))
+                                    ds_list.append("".join(['D' if ch.upper() in ['T', 'D', 'Đ'] else 'S' for ch in c_ds[:4]]).ljust(4, 'S'))
+                                tln_list = []
+                                for it in my_b['TLN']:
+                                    v_tln = str(it.get('key', '')).strip().replace('.', ',')[:4]
+                                    tln_list.append(v_tln if v_tln else '-')
+                                eqm_k_dict[str(eid)] = f"{tn_s}#{'_'.join(ds_list)}#{'_'.join(tln_list)}"
+
+                            ten_bai_qr = str(
+                                config.get('_eqm_exam_name', '')
+                                or config.get('ten_bai_eqm', '')
+                                or (ky_thi if ky_thi and ky_thi != '...' else '')
+                                or 'Bài kiểm tra'
+                            ).strip()[:80]
+                            eqm_qr_obj = {
+                                "v": 1,
+                                "n": ten_bai_qr,
+                                "t": str(config.get('mau_giay_eqm', 'auto') or 'auto'),
+                                "c": [c_p1, c_p2, c_p3],
+                                "s": [_eqm_num(get_score_val('diem_p1')), _eqm_num(get_score_val('diem_p2')), _eqm_num(get_score_val('diem_p3'))],
+                                "k": eqm_k_dict
+                            }
+                            eqm_bytes = json.dumps(eqm_qr_obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                            eqm_qr_str = "EQM1:" + base64.b64encode(zlib.compress(eqm_bytes, 9)).decode('ascii')
+
+                            qr_eqm = qrcode.QRCode(
+                                version=None,
+                                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                                box_size=6,
+                                border=3
+                            )
+                            qr_eqm.add_data(eqm_qr_str)
+                            qr_eqm.make(fit=True)
+                            img_eqm = qr_eqm.make_image(fill_color="black", back_color="white")
+                            img_eqm_io = io.BytesIO()
+                            img_eqm.save(img_eqm_io, format='PNG')
+                            img_eqm_io.seek(0)
+
+                            p_eqm = doc_base.add_paragraph()
+                            p_eqm.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_eqm.paragraph_format.space_before = Pt(10)
+                            p_eqm.paragraph_format.space_after = Pt(2)
+                            format_run(p_eqm.add_run("App: Easy Q Mark (EQM) — Mã QR toàn bài kiểm tra\n"), bold=True, size=12, color=COLOR_BLUE)
+                            p_eqm.add_run().add_picture(img_eqm_io, width=Cm(5.2))
+
+                            p_eqm_note = doc_base.add_paragraph()
+                            p_eqm_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_eqm_note.paragraph_format.space_before = Pt(0)
+                            p_eqm_note.paragraph_format.space_after = Pt(8)
+                            format_run(p_eqm_note.add_run("(Mở EQM → ➕ Thêm bài kiểm tra → Lấy bài kiểm tra từ mã QR — tự tạo đủ tên bài, mẫu giấy, thang điểm và toàn bộ mã đề)"), italic=True, size=10, color=RGBColor(71, 85, 105))
+                        except Exception:
+                            p_eqm_err = doc_base.add_paragraph()
+                            p_eqm_err.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            format_run(p_eqm_err.add_run("(Số lượng mã đề vượt dung lượng 1 mã QR — vui lòng dùng chức năng Phát hành sang EQM theo Email)"), italic=True, size=10, color=RGBColor(180, 83, 9))
             except Exception as e:
                 doc_base.add_paragraph().add_run(f"[LỖI TẠO QR CODE: {str(e)}]").font.color.rgb = RGBColor(255, 0, 0)
         # --- KẾT THÚC CHÈN BẢNG MÃ QR ---
@@ -1346,7 +1403,8 @@ def xuat_ket_qua(data_mixed, config, output_folder, stats):
             "p2_total": float(config.get('diem_p2', 0) or 0),
             "p3_total": float(config.get('diem_p3', 0) or 0),
             "template_id": str(config.get('mau_giay_eqm', 'auto') or 'auto'),
-            "subject_type": "MON_KHAC"
+            "subject_type": "MON_KHAC",
+            "source": "Web"
         }
 
     zip_buffer.seek(0)
