@@ -131,15 +131,19 @@ def add_field(p, code, italic=False):
     r = p.add_run(); f2 = OxmlElement('w:fldChar'); f2.set(qn('w:fldCharType'), 'end'); r._r.append(f2)
     if italic: r.font.italic = True
 def set_narrow_layout(doc):
+    doc.settings.odd_and_even_pages_header_footer = False
     for s in doc.sections:
         # 1. Ép khổ giấy A4 và 4 lề chính 
         s.top_margin = s.bottom_margin = s.left_margin = s.right_margin = Cm(1.02)
         s.page_width, s.page_height = Cm(21), Cm(29.7)
         
-        # 2. ÉP LAYOUT HEADER/FOOTER (Cách lề 0.6cm và tắt Khác biệt trang đầu)
+        # 2. ÉP LAYOUT HEADER/FOOTER (Gỡ sạch headerReference rỗng để Word không tự đẻ dòng khi lưu/mở lại)
         s.different_first_page_header_footer = False
         s.header_distance = Cm(0.6)
         s.footer_distance = Cm(0.6)
+        for child in list(s._sectPr):
+            if child.tag == qn('w:headerReference'):
+                s._sectPr.remove(child)
 def safe_insert_element(doc, element): doc.element.body.insert(-1, deepcopy(element))
 def copy_paragraph_content(source_p, target_p):
     if not source_p: return

@@ -44,8 +44,72 @@ class XuLyDeChuanHoaAV:
         self.doc.settings.odd_and_even_pages_header_footer = False
         for section in self.doc.sections:
             section.different_first_page_header_footer = False
-            for el in [section.footer, section.header, section.even_page_header, section.even_page_footer, section.first_page_header, section.first_page_footer]:
-                if el: self._wipe(el._element)
+            sectPr = section._sectPr
+            for child in list(sectPr):
+                if child.tag in (qn('w:headerReference'), qn('w:footerReference')):
+                    sectPr.remove(child)
+
+    def _xoa_chu_trang_tang_hinh(self):
+        def _is_white_hex(val):
+            if not val: return False
+            v = str(val).strip().upper().lstrip('#')
+            if len(v) != 6: return False
+            try:
+                r, g, b = int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16)
+                return r >= 240 and g >= 240 and b >= 240
+            except Exception:
+                return False
+
+        def _has_visible_bg(el):
+            if el is None: return False
+            shd = el.find(qn('w:shd'))
+            if shd is not None:
+                fill = str(shd.get(qn('w:fill')) or '').strip().upper()
+                if fill and fill not in ('AUTO', 'NONE', 'CLEAR') and not _is_white_hex(fill):
+                    return True
+            hl = el.find(qn('w:highlight'))
+            if hl is not None:
+                hval = str(hl.get(qn('w:val')) or '').strip().lower()
+                if hval and hval not in ('none', 'white'):
+                    return True
+            return False
+
+        def _is_invisible_run(run_el, p_pPr):
+            if self._has_special(run_el): return False
+            rPr = run_el.find(qn('w:rPr'))
+            if _has_visible_bg(rPr) or _has_visible_bg(p_pPr): return False
+            if rPr is not None:
+                vanish = rPr.find(qn('w:vanish'))
+                if vanish is not None:
+                    v_val = str(vanish.get(qn('w:val')) or 'true').strip().lower()
+                    if v_val not in ('0', 'false', 'off'):
+                        return True
+            color_el = rPr.find(qn('w:color')) if rPr is not None else None
+            if color_el is None and p_pPr is not None:
+                p_rPr = p_pPr.find(qn('w:rPr'))
+                if p_rPr is not None:
+                    color_el = p_rPr.find(qn('w:color'))
+            if color_el is not None and _is_white_hex(color_el.get(qn('w:val'))):
+                return True
+            return False
+
+        protected_re = re.compile(r"(<key[^>]*>|<tự\s*luận>|#\*#|#@#|#\*\*#)", re.IGNORECASE)
+        for p in list(self.doc.paragraphs):
+            orig_text = p.text or ""
+            if not orig_text.strip(): continue
+            if protected_re.search(orig_text): continue
+            p_el = p._element
+            p_pPr = p_el.find(qn('w:pPr'))
+            removed_any = False
+            for run in list(p.runs):
+                if not (run.text or "").strip(): continue
+                if _is_invisible_run(run._element, p_pPr):
+                    p_el.remove(run._element)
+                    removed_any = True
+            if removed_any and not (p.text or "").strip() and not self._has_special(p_el):
+                parent = p_el.getparent()
+                if parent is not None:
+                    parent.remove(p_el)
 
     def _wipe(self, element):
         for child in list(element): element.remove(child)
@@ -847,6 +911,7 @@ class XuLyDeChuanHoaAV:
         self.doc = Document(input_source)
         self._setup_page_layout()
         self._clear_footers()
+        self._xoa_chu_trang_tang_hinh()
 
         all_blocks = self._khu_vuc_2_nhan_dang_du_lieu()
         buckets = self._khu_vuc_3_kiem_dinh_loi(all_blocks)
