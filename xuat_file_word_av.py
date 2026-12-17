@@ -1075,11 +1075,11 @@ def generate_dapan_tonghop_av(doc_base, all_results, config):
                 tbl_qr.autofit = False
                 tbl_qr.columns[0].width = Cm(9.48); tbl_qr.columns[1].width = Cm(9.48)
                 
-                # Cấu hình bảng ẩn (xóa viền)
+                # Cấu hình bảng ẩn (xóa viền an toàn cho ô)
                 for row in tbl_qr.rows:
                     for cell in row.cells:
                         tcPr = cell._element.get_or_add_tcPr(); tcB = OxmlElement('w:tcBorders')
-                        for b in ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']:
+                        for b in ['top', 'left', 'bottom', 'right']:
                             e = OxmlElement(f'w:{b}'); e.set(qn('w:val'), 'nil'); tcB.append(e)
                         tcPr.append(tcB)
 
@@ -1094,6 +1094,80 @@ def generate_dapan_tonghop_av(doc_base, all_results, config):
                 add_qr_to_cell(tbl_qr.cell(0,1), qm_json, "QM")
         except Exception as e:
             doc_base.add_paragraph().add_run(f"[LỖI TẠO QR CODE: {str(e)}]").font.color.rgb = RGBColor(255, 0, 0)
+
+    # In Mã QR toàn bài kiểm tra EQM (nằm ngay dưới 2 mã QR nếu 100% TN, hoặc cuối file nếu có Tự luận)
+    has_tn_av = any(
+        item.get('q_type') == 'TN'
+        for res in sorted_results for item in res['items']
+        if item['type'] == 'QUESTION'
+    )
+    if has_tn_av:
+        try:
+            import base64, zlib
+            def _eqm_num_av(v):
+                v = round(float(v or 0), 3)
+                return int(v) if v.is_integer() else v
+
+            eqm_k_dict = {}
+            c_p1 = 0
+            for res in sorted_results:
+                eid = str(res['exam_id'])
+                tn_list = [
+                    re.sub(r'[^ABCD]', '', str(it.get('key', '')).upper())[:1] or '-'
+                    for it in res['items']
+                    if it['type'] == 'QUESTION' and it.get('q_type') == 'TN'
+                ]
+                tn_s = "".join(tn_list)
+                if c_p1 == 0:
+                    c_p1 = len(tn_s)
+                eqm_k_dict[eid] = f"{tn_s}##"
+
+            ten_bai_qr = str(
+                config.get('_eqm_exam_name', '')
+                or config.get('ten_bai_eqm', '')
+                or (ky_thi if ky_thi and ky_thi != '...' else '')
+                or 'Bài kiểm tra'
+            ).strip()[:80]
+            eqm_qr_obj = {
+                "v": 1,
+                "n": ten_bai_qr,
+                "t": str(config.get('mau_giay_eqm', 'auto') or 'auto'),
+                "c": [c_p1, 0, 0],
+                "s": [_eqm_num_av(config.get('diem_p1', 0)), 0, 0],
+                "k": eqm_k_dict
+            }
+            eqm_bytes = json.dumps(eqm_qr_obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            eqm_qr_str = "EQM1:" + base64.b64encode(zlib.compress(eqm_bytes, 9)).decode('ascii')
+
+            qr_eqm = qrcode.QRCode(
+                version=None,
+                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                box_size=6,
+                border=3
+            )
+            qr_eqm.add_data(eqm_qr_str)
+            qr_eqm.make(fit=True)
+            img_eqm = qr_eqm.make_image(fill_color="black", back_color="white")
+            img_eqm_io = io.BytesIO()
+            img_eqm.save(img_eqm_io, format='PNG')
+            img_eqm_io.seek(0)
+
+            p_eqm = doc_base.add_paragraph()
+            p_eqm.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_eqm.paragraph_format.space_before = Pt(10)
+            p_eqm.paragraph_format.space_after = Pt(2)
+            format_run(p_eqm.add_run("App: Easy Q Mark (EQM) — Mã QR toàn bài kiểm tra\n"), bold=True, size=12, color=COLOR_BLUE)
+            p_eqm.add_run().add_picture(img_eqm_io, width=Cm(5.2))
+
+            p_eqm_note = doc_base.add_paragraph()
+            p_eqm_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_eqm_note.paragraph_format.space_before = Pt(0)
+            p_eqm_note.paragraph_format.space_after = Pt(8)
+            format_run(p_eqm_note.add_run("(Mở EQM → ➕ Thêm bài kiểm tra → Lấy bài kiểm tra từ mã QR — tự tạo đủ tên bài, mẫu giấy, thang điểm và toàn bộ mã đề)"), italic=True, size=10, color=RGBColor(71, 85, 105))
+        except Exception:
+            p_eqm_err = doc_base.add_paragraph()
+            p_eqm_err.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            format_run(p_eqm_err.add_run("(Số lượng mã đề vượt dung lượng 1 mã QR — vui lòng dùng chức năng Phát hành sang EQM theo Email)"), italic=True, size=10, color=RGBColor(180, 83, 9))
 
 # ============================================================================
 # HÀM CHÍNH (ĐIỂM VÀO TỪ APP.PY)
