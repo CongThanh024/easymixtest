@@ -1,5 +1,86 @@
 import streamlit as st
 import os
+import io
+import re
+
+_VAULT_NONE_TN = "-- Không chèn phiếu --"
+_VAULT_NONE_TL = "-- Không chèn giấy tự luận --"
+_SRC_VAULT = "📂 Lấy từ kho phiếu mẫu"
+_SRC_UPLOAD = "💻 Tải từ máy tính"
+
+_PHIEU_FRIENDLY_RULES = [
+    (r"^mau1b(?:\b|_)", "Mẫu 1b — Phiếu A5 EQM (12-3-4) + TL", 1.5, "tn"),
+    (r"^mau1(?:\b|_)", "Mẫu 1 — Phiếu A5 EQM (12-3-4)", 1.0, "tn"),
+    (r"^mau2(?:\b|_)", "Mẫu 2 — Phiếu A4 EQM (40-8-6)", 2.0, "tn"),
+    (r"^mau3(?:\b|_)", "Mẫu 3 — TNMaker A4 (40-8-6)", 3.0, "tn"),
+    (r"^mau4(?:\b|_)", "Mẫu 4 — QM 2025 A4 (40-8-6)", 4.0, "tn"),
+    (r"^mau5(?:\b|_)", "Mẫu 5 — TNMaker Có Phách A4", 5.0, "tn"),
+    (r"^mau6(?:\b|_)", "Mẫu 6 — QM 2025 Có Phách A4", 6.0, "tn"),
+    (r"^mau7b(?:\b|_)", "Mẫu 7b — Phiếu nhỏ 20c TN + TL (EQM)", 7.5, "tn"),
+    (r"^mau7(?:\b|_)", "Mẫu 7 — Phiếu nhỏ 20c TN (EQM)", 7.0, "tn"),
+    (r"^mau8(?:\b|_)", "Mẫu 8 — Phiếu A5 40c TN (EQM)", 8.0, "tn"),
+    (r"^mau_tl|matsau|tuluan", "Giấy tự luận A4 EQM (Mặt sau)", 0.5, "tl"),
+]
+
+
+def _get_phieu_vault_dir():
+    base = os.path.dirname(os.path.abspath(__file__))
+    for p in (
+        os.path.join(base, "PHIEU_TRALOI_TN_TL_PNG"),
+        os.path.join(os.getcwd(), "PHIEU_TRALOI_TN_TL_PNG"),
+    ):
+        if os.path.isdir(p):
+            return p
+    return os.path.join(base, "PHIEU_TRALOI_TN_TL_PNG")
+
+
+def _scan_phieu_vault():
+    """Quét thư mục PHIEU_TRALOI_TN_TL_PNG -> trả về (tn_map, tl_map) dạng {nhãn hiển thị: đường dẫn file}."""
+    vault_dir = _get_phieu_vault_dir()
+    tn_items, tl_items = [], []
+    if os.path.isdir(vault_dir):
+        for fn in sorted(os.listdir(vault_dir)):
+            if not fn.lower().endswith((".png", ".jpg", ".jpeg")):
+                continue
+            full_p = os.path.join(vault_dir, fn)
+            if not os.path.isfile(full_p):
+                continue
+            low = fn.lower()
+            matched = False
+            for pat, lbl, order, kind in _PHIEU_FRIENDLY_RULES:
+                if re.search(pat, low):
+                    if kind == "tl":
+                        tl_items.append((order, lbl, full_p))
+                    else:
+                        tn_items.append((order, lbl, full_p))
+                    matched = True
+                    break
+            if not matched:
+                lbl_raw = os.path.splitext(fn)[0]
+                tn_items.append((99.0, lbl_raw, full_p))
+                tl_items.append((99.0, lbl_raw, full_p))
+
+    tn_items.sort(key=lambda x: (x[0], x[1]))
+    tl_items.sort(key=lambda x: (x[0], x[1]))
+
+    tn_map = {_VAULT_NONE_TN: None}
+    for _, lbl, fp in tn_items:
+        key = lbl if lbl not in tn_map else f"{lbl} ({os.path.basename(fp)})"
+        tn_map[key] = fp
+
+    tl_map = {_VAULT_NONE_TL: None}
+    for _, lbl, fp in tl_items:
+        key = lbl if lbl not in tl_map else f"{lbl} ({os.path.basename(fp)})"
+        tl_map[key] = fp
+
+    return tn_map, tl_map
+
+
+def _load_vault_image_bytes(path_str):
+    if path_str and os.path.isfile(path_str):
+        with open(path_str, "rb") as f:
+            return io.BytesIO(f.read())
+    return None
 
 # --- LƯU Ý: KHÔNG ĐƯỢC TỰ Ý THAY ĐỔI GIAO DIỆN NÀY NẾU KHÔNG CÓ YÊU CẦU ---
 
@@ -19,6 +100,8 @@ def khoi_tao_session_state():
         'ui_co_header': True, 'ui_co_footer': True, 'ui_tron_nhom': False,
         'ui_tron_mcq': True, 'ui_tron_ds': True,
         'ui_diem_p1': 0.0, 'ui_diem_p2': 0.0, 'ui_diem_p3': 0.0, 'ui_diem_p4': 0.0,
+        'ui_nguon_phieu_tn': _SRC_VAULT, 'ui_kho_phieu_tn': _VAULT_NONE_TN,
+        'ui_nguon_giay_tl': _SRC_VAULT, 'ui_kho_giay_tl': _VAULT_NONE_TL,
         'ui_gui_eqm': False, 'ui_ten_bai_eqm': '', 'ui_mau_giay_eqm': "Mẫu mặc định (Tự động theo số câu)", 'ui_email_nhan_eqm': '',
         'ui_excel_mode': "Dọc nối tiếp (Mã | Câu | Đáp án)"
     }
@@ -125,9 +208,62 @@ def hien_thi_sidebar(supabase=None):
         
         # --- CHÈN ẢNH PHIẾU ---
         st.header("3. CHÈN PHIẾU LÀM BÀI")
-        with st.expander("Tải lên mẫu Phiếu"):
-            config['img_phieu_to'] = st.file_uploader("Phiếu Tô (Trang 1):", type=['png', 'jpg', 'jpeg'], key="img1")
-            config['img_tu_luan'] = st.file_uploader("Giấy Tự Luận (Trang 2):", type=['png', 'jpg', 'jpeg'], key="img2")
+        with st.expander("Chọn từ Kho mẫu / Tải lên từ máy"):
+            tn_vault_map, tl_vault_map = _scan_phieu_vault()
+
+            # 3.1 Phiếu Tô TN (Trang 1)
+            if st.session_state.get("ui_nguon_phieu_tn") not in (_SRC_VAULT, _SRC_UPLOAD):
+                st.session_state["ui_nguon_phieu_tn"] = _SRC_VAULT
+            nguon_tn = st.radio(
+                "Phiếu Tô (Trang 1):",
+                options=[_SRC_VAULT, _SRC_UPLOAD],
+                horizontal=True,
+                key="ui_nguon_phieu_tn",
+            )
+            if nguon_tn == _SRC_VAULT:
+                if len(tn_vault_map) <= 1:
+                    st.warning("Chưa thấy ảnh trong thư mục PHIEU_TRALOI_TN_TL_PNG.")
+                    config['img_phieu_to'] = None
+                else:
+                    if st.session_state.get("ui_kho_phieu_tn") not in tn_vault_map:
+                        st.session_state["ui_kho_phieu_tn"] = _VAULT_NONE_TN
+                    chon_tn = st.selectbox(
+                        "Chọn mẫu phiếu tô TN:",
+                        list(tn_vault_map.keys()),
+                        key="ui_kho_phieu_tn",
+                    )
+                    config['img_phieu_to'] = _load_vault_image_bytes(tn_vault_map.get(chon_tn))
+            else:
+                config['img_phieu_to'] = st.file_uploader("Tải ảnh Phiếu Tô (Trang 1):", type=['png', 'jpg', 'jpeg'], key="img1")
+
+            st.markdown("---")
+
+            # 3.2 Giấy Tự Luận (Trang 2)
+            if st.session_state.get("ui_nguon_giay_tl") not in (_SRC_VAULT, _SRC_UPLOAD):
+                st.session_state["ui_nguon_giay_tl"] = _SRC_VAULT
+            nguon_tl = st.radio(
+                "Giấy Tự Luận (Trang 2):",
+                options=[_SRC_VAULT, _SRC_UPLOAD],
+                horizontal=True,
+                key="ui_nguon_giay_tl",
+            )
+            if nguon_tl == _SRC_VAULT:
+                if len(tl_vault_map) <= 1:
+                    st.warning("Chưa thấy ảnh giấy tự luận trong thư mục PHIEU_TRALOI_TN_TL_PNG.")
+                    config['img_tu_luan'] = None
+                else:
+                    if st.session_state.get("ui_kho_giay_tl") not in tl_vault_map:
+                        st.session_state["ui_kho_giay_tl"] = _VAULT_NONE_TL
+                    chon_tl = st.selectbox(
+                        "Chọn mẫu giấy tự luận:",
+                        list(tl_vault_map.keys()),
+                        key="ui_kho_giay_tl",
+                    )
+                    config['img_tu_luan'] = _load_vault_image_bytes(tl_vault_map.get(chon_tl))
+            else:
+                config['img_tu_luan'] = st.file_uploader("Tải ảnh Giấy Tự Luận (Trang 2):", type=['png', 'jpg', 'jpeg'], key="img2")
+
+            st.markdown("---")
             config['file_quy_uoc'] = st.file_uploader("File Quy ước môn (.docx):", type=['docx'], key="doc_quyuoc")
 
         st.divider()
@@ -170,14 +306,26 @@ def hien_thi_sidebar(supabase=None):
         )
         mau_giay_opts = {
             "Mẫu mặc định (Tự động theo số câu)": "auto",
-            "Mẫu 1 — Phiếu A5 EQM (10-3-4)": "1",
+            "Mẫu 1 — Phiếu A5 EQM (12-3-4)": "1",
             "Mẫu 2 — Phiếu A4 EQM (40-8-6)": "2",
-            "Mẫu 3 — TNMaker A4 (CV 1239)": "3",
-            "Mẫu 4 — QM 2025 A4 (CV 1239)": "4",
-            "Mẫu 5 — TNMaker Có Phách TL A4 (CV 1239)": "5",
-            "Mẫu 6 — QM 2025 Có Phách TL A4 (CV 1239)": "6"
+            "Mẫu 3 — TNMaker A4 (40-8-6)": "3",
+            "Mẫu 4 — QM 2025 A4 (40-8-6)": "4",
+            "Mẫu 5 — TNMaker Có Phách A4": "5",
+            "Mẫu 6 — QM 2025 Có Phách A4": "6",
+            "Mẫu 7 — Phiếu nhỏ 20c TN (EQM)": "7",
+            "Mẫu 8 — Phiếu A5 40c TN (EQM)": "8",
         }
-        if st.session_state.get("ui_mau_giay_eqm") not in mau_giay_opts:
+        legacy_mau_map = {
+            "Mẫu 1 — Phiếu A5 EQM (10-3-4)": "Mẫu 1 — Phiếu A5 EQM (12-3-4)",
+            "Mẫu 3 — TNMaker A4 (CV 1239)": "Mẫu 3 — TNMaker A4 (40-8-6)",
+            "Mẫu 4 — QM 2025 A4 (CV 1239)": "Mẫu 4 — QM 2025 A4 (40-8-6)",
+            "Mẫu 5 — TNMaker Có Phách TL A4 (CV 1239)": "Mẫu 5 — TNMaker Có Phách A4",
+            "Mẫu 6 — QM 2025 Có Phách TL A4 (CV 1239)": "Mẫu 6 — QM 2025 Có Phách A4",
+        }
+        cur_mau = st.session_state.get("ui_mau_giay_eqm")
+        if cur_mau in legacy_mau_map:
+            st.session_state["ui_mau_giay_eqm"] = legacy_mau_map[cur_mau]
+        elif cur_mau not in mau_giay_opts:
             st.session_state["ui_mau_giay_eqm"] = "Mẫu mặc định (Tự động theo số câu)"
         chon_mau = st.selectbox("Mẫu phiếu giấy chấm (EQM):", list(mau_giay_opts.keys()), key="ui_mau_giay_eqm")
         config['mau_giay_eqm'] = mau_giay_opts[chon_mau]
@@ -222,6 +370,7 @@ def hien_thi_sidebar(supabase=None):
                     'header_so', 'header_truong', 'header_to', 'header_kythi', 'header_namhoc', 'header_mon', 'header_thoigian',
                     'footer_gt1', 'footer_gt2', 'ui_loai_mon', 'ui_so_de', 'ui_che_do_ma', 'ui_ma_bat_dau', 'ui_kieu_ngau_nhien',
                     'ui_co_header', 'ui_co_footer', 'ui_tron_nhom', 'ui_tron_mcq', 'ui_tron_ds',
+                    'ui_nguon_phieu_tn', 'ui_kho_phieu_tn', 'ui_nguon_giay_tl', 'ui_kho_giay_tl',
                     'ui_diem_p1', 'ui_diem_p2', 'ui_diem_p3', 'ui_diem_p4', 'ui_gui_eqm', 'ui_mau_giay_eqm', 'ui_email_nhan_eqm', 'ui_excel_mode'
                 ]
                 du_lieu_luu = {k: st.session_state[k] for k in keys_to_save if k in st.session_state}
