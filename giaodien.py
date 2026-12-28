@@ -46,6 +46,9 @@ def _scan_phieu_vault():
             if not os.path.isfile(full_p):
                 continue
             low = fn.lower()
+            # Ẩn các biến thể không tiêu đề (1c, 7c...) khỏi danh sách chọn; app tự đổi theo ô tick Tiêu đề
+            if re.match(r"^mau\d+c(?:\b|_)", low):
+                continue
             matched = False
             for pat, lbl, order, kind in _PHIEU_FRIENDLY_RULES:
                 if re.search(pat, low):
@@ -74,6 +77,24 @@ def _scan_phieu_vault():
         tl_map[key] = fp
 
     return tn_map, tl_map
+
+
+def _resolve_vault_tn_path(path_str, co_header):
+    """Nếu chọn mẫu có tự luận (1b, 7b...) mà tắt Tiêu đề Sở/Trường -> tự nạp bản ẩn (1c, 7c...) full trang."""
+    if not path_str or co_header:
+        return path_str, False
+    folder = os.path.dirname(path_str)
+    base_low = os.path.basename(path_str).lower()
+    m = re.match(r"^mau(\d+)b(?:\b|_)", base_low)
+    if not m or not os.path.isdir(folder):
+        return path_str, False
+    pat_c = re.compile(rf"^mau{m.group(1)}c(?:\b|_)", re.IGNORECASE)
+    for fn in sorted(os.listdir(folder)):
+        if fn.lower().endswith((".png", ".jpg", ".jpeg")) and pat_c.match(fn):
+            cand = os.path.join(folder, fn)
+            if os.path.isfile(cand):
+                return cand, True
+    return path_str, False
 
 
 def _load_vault_image_bytes(path_str):
@@ -232,7 +253,11 @@ def hien_thi_sidebar(supabase=None):
                         list(tn_vault_map.keys()),
                         key="ui_kho_phieu_tn",
                     )
-                    config['img_phieu_to'] = _load_vault_image_bytes(tn_vault_map.get(chon_tn))
+                    raw_tn_path = tn_vault_map.get(chon_tn)
+                    resolved_tn_path, used_no_hdr = _resolve_vault_tn_path(raw_tn_path, config.get('co_header', True))
+                    config['img_phieu_to'] = _load_vault_image_bytes(resolved_tn_path)
+                    if used_no_hdr:
+                        st.caption("📐 Tự động dùng bản full trang không tiêu đề (giữ nguyên tỷ lệ OMR).")
             else:
                 config['img_phieu_to'] = st.file_uploader("Tải ảnh Phiếu Tô (Trang 1):", type=['png', 'jpg', 'jpeg'], key="img1")
 
