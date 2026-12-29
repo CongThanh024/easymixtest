@@ -305,7 +305,7 @@ def insert_images(doc, config):
             img.seek(0)
             with PILImage.open(img) as pi: w_orig, h_orig = pi.size
             max_w = 18.96
-            if is_page_1: max_h = 22.4 if co_header else 25.8
+            if is_page_1: max_h = 23.3 if co_header else 26.5
             else: max_h = 27.4 
             ratio_w = max_w / w_orig; ratio_h = max_h / h_orig; ratio = min(ratio_w, ratio_h) 
             final_w = w_orig * ratio; final_h = h_orig * ratio

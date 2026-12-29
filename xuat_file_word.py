@@ -318,7 +318,7 @@ def insert_images(doc, config):
             
             # Tính toán không gian bề dọc: Trừ hao an toàn thêm 0.2cm để chống rớt trang lặt vặt
             if is_page_1:
-                max_h = 22.4 if co_header else 25.8
+                max_h = 23.3 if co_header else 26.5
             else:
                 max_h = 27.4 # Phiếu tự luận chiếm toàn bộ trang 2
                 
